@@ -40,12 +40,14 @@ var VOICE = (function () {
   /* Ціль підходу: ex — вправа, s — підхід {load, reps, type}, it — {min, max}. */
   /* Ціль підходу окремими реченнями — кожне речення окремо записується в голосовий пакет. */
   function cap(t) { t = String(t); return t.charAt(0).toUpperCase() + t.slice(1); }
-  function target(ex, s, it, side) {
+  /* set — ряд ваг (з 3.28.2): число — вага всієї гантелі, тож «X кілограмів.», без «дисків» і дисків на бік */
+  function target(ex, s, it, side, set) {
     var out = [], hasLoad = s.load !== null && s.load !== undefined && s.load !== '';
     if (ex.type === 'band') { if (hasLoad) out.push(LL('Рівень ', "Level ") + numWords(s.load) + '.'); }
     else if (ex.type === 'db' || ex.type === 'dbopt' || (ex.type === 'time' && ex.load)) {
       if (!hasLoad) { if (ex.type === 'dbopt') out.push(LL('Без гантелі.', "No dumbbell.")); }
       else if (Number(s.load) === 0) out.push(LL('Лише гриф.', "Handle only."));
+      else if (set) out.push(cap(kg(s.load)) + '.');
       else { out.push(cap(kg(s.load)) + LL(' дисків.', " of plates.")); if (side && side.length) out.push(LL('На кожен бік — ', "Each side of the dumbbell: ") + side.map(numWords).join(LL(' плюс ', " plus ")) + '.'); }
     }
     else if (ex.type === 'mach') { if (hasLoad) out.push(cap(kg(s.load)) + '.'); }  // тренажер чи блок: вага в кг, без дисків
