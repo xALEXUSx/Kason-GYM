@@ -1679,3 +1679,12 @@ I18N.add({
   "Найважча гантель (гриф + диски), яку ви справді збираєте для вправ з двома гантелями. Дійшли до неї — програма додає повторення, потім підхід, а не вагу.": "The heaviest dumbbell (handle + plates) you actually load for two-dumbbell exercises. Once you reach it, the program adds reps, then a set — not weight.",
   "Найважча гантель для вправ з однією гантеллю — вона може бути важчою, ніж для двох, бо всі диски йдуть на один гриф. Дійшли до неї — більше повторень, потім підхід.": "The heaviest dumbbell for one-dumbbell exercises — it can be heavier than for two, since all the plates go on one handle. Once you reach it: more reps, then a set."
 });
+
+/* ---- 3.28.0: тип гантелей і ряд ваг (підказки tips.js) ---- */
+I18N.add({
+  "Гантелі з грифа й дисків: застосунок сам рахує, яку вагу можна зібрати з ваших дисків.": "Dumbbells built from a handle and plates: the app works out which weights your plates can make.",
+  "Регульовані гантелі з перемикачем чи готовий набір: впишіть усі ваги однієї гантелі — програма радитиме лише їх.": "Adjustable dumbbells with a selector or a fixed set: enter every weight of one dumbbell — the program will only suggest those.",
+  "Перейти на гантелі з дисками: вага в журналі перерахується, вага в руках лишиться та сама.": "Switch to plate-loaded dumbbells: your log weights are converted, the weight in your hands stays the same.",
+  "Перейти на регульовані гантелі чи набір: впишіть ряд ваг — вага в журналі перерахується, вага в руках лишиться та сама.": "Switch to adjustable dumbbells or a set: enter the weights — your log is converted, the weight in your hands stays the same.",
+  "Усі ваги однієї гантелі через пробіл, від найлегшої: 2,5 3,5 5 … Найважча — межа для вправ з однією й двома гантелями.": "Every weight of one dumbbell, separated by spaces, lightest first: 2.5 3.5 5 … The heaviest is the limit for one- and two-dumbbell exercises."
+});

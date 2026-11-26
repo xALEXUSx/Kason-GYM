@@ -8,11 +8,13 @@ var COACHCTX = (function () {
   var PLACE = { home: LL('вдома', "at home"), gym: LL('у залі', "at the gym") };
   function num(x) { var s = String(Math.round(Number(x) * 100) / 100); return typeof I18N !== 'undefined' && I18N.lang === 'en' ? s : s.replace('.', ','); }
   function reps(it) { return it.min === it.max ? String(it.min) : it.min + '–' + it.max; }
+  var setMode = false;  // з 3.28.0 — гантелі рядом ваг (регульовані чи набір): вага підходу — вага гантелі, без дисків
   /* вага підходу словами, як її показує застосунок */
   function load(ex, v) {
     if (ex.type === 'band') return v === null || v === undefined || v === '' ? '' : LL('опір рівня ', "resistance level ") + num(v);
     if (v === null || v === undefined || v === '') return ex.type === 'dbopt' ? LL('без гантелі', "no dumbbell") : '';
     if (ex.type === 'mach') return num(v) + LL(' кг на тренажері', " kg on the machine");
+    if ((ex.type === 'db' || ex.type === 'dbopt') && setMode) return LL('гантель ', 'dumbbell ') + num(v) + LL(' кг', ' kg');  // ряд ваг (з 3.28.0) — вага гантелі
     if (ex.type === 'db' || ex.type === 'dbopt') return LL('диски ', "plates ") + num(v) + LL(' кг на гантель (гриф окремо)', " kg per dumbbell (handle not included)");
     return num(v) + LL(' кг', " kg");
   }
@@ -25,10 +27,12 @@ var COACHCTX = (function () {
      kitchen, body: рядки «Кухні» й тіла | '' } */
   function text(o) {
     var prog = o.prog, plan = o.plan, out = [];
+    setMode = !!(prog && prog.dbSet && prog.dbSet.length);
     var name = function (id) { return (prog.ex[id] || {}).name || id; };
     out.push(LL('Версія програми: ', "Program version: ") + (prog.sex === 'f' ? LL('жіноча', "female") : LL('чоловіча', "male")) + LL(' база', " base") + (prog.custom ? LL(', індивідуальна програма за анкетою', ", custom program from the questionnaire") : ' «' + prog.title + LL('»', '”')) + (prog.sub ? ' (' + prog.sub + ')' : '') + '.');
     out.push(LL('Тренувань на тиждень: ', "Workouts per week: ") + (prog.perWeek || 3) + LL('. Легкі тижні: ', ". Deload weeks: ") + (prog.deload || []).join(LL(' і ', " and ")) + LL('. Міо-підходи: ', ". Myo-rep sets: ") + (prog.myoFrom ? LL('з тижня ', "from week ") + prog.myoFrom : LL('немає', "none")) + '.');
     if (prog.units === 'lb') out.push(LL('Одиниці ваги: фунти (lb), диски 10 · 5 · 2,5 lb; усі ваги нижче — у фунтах.', 'Weight units: pounds (lb), plates 10 · 5 · 2.5 lb; all weights below are in pounds.'));  // з 3.18.0
+    if (setMode) out.push(LL('Гантелі: регульовані чи готовий набір, ваги однієї гантелі — ', 'Dumbbells: adjustable or a fixed set, weights of one dumbbell — ') + prog.dbSet.map(num).join(', ') + LL(' кг; вага підходу — вага гантелі; на крок важче — наступна вага ряду.', ' kg; set weight is the dumbbell weight; one step heavier is the next weight in the set.'));
     var n = plan.note || {};
     out.push(LL('Зараз: тиждень ', "Now: week ") + plan.week + (plan.cycle > 1 ? LL(', цикл ', ", cycle ") + plan.cycle : '') + '; ' + (n.phase || '') + '; ' + (n.rir || '') + (plan.deload ? LL('; легкий тиждень', "; deload week") : '') + '. ' + (n.text || ''));
     if (o.back) out.push(LL('Повернення після перерви (застосунок сам зменшив вагу; до відмови не ходимо, міо й дропів немає): ', "Back after a break (the app lowered the weights automatically; no sets to failure, no myo-reps or drop sets): ") + o.back);

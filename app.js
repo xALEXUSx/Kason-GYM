@@ -5,7 +5,7 @@ window.APP_START = () => {
   'use strict';
   window.APP_STARTED = true;
   document.body.classList.add('started');
-  const VERSION = '3.27.28';
+  const VERSION = '3.28.0';
   /* знак застосунку: штанга на плашці бренду (замість K), середина грифа — охра */
   const MARK = window.MARK_SVG, WORD = window.WORD_SVG;  // знак і назва FORTES (з 3.27.2 — криві шрифту бренду; tools/logo/build.mjs)
   const app = document.getElementById('app');
@@ -16,9 +16,12 @@ window.APP_START = () => {
   function buildMe(answers) {
     const g = GEN.build(answers), base = g.cap;
     /* з 3.27.27 — межа окремо для вправ з двома гантелями (cap) і з однією (cap1): з набору дисків і найбільшої ваги гантелі, яку вказала людина */
-    const capBy = (n) => { const p = DB && DB.profiles && DB.profiles.me; if (!base || !p || !p.inv || !ENGINE.capOf(p.inv)) return base; return ENGINE.capLimit(p.inv, p.handle, (p.dbMax || {})[n === 1 ? 'one' : 'two'], n); };
+    /* з 3.28.0 — ряд ваг: межа — найбільша вага ряду */
+    const capBy = (n) => { const p = DB && DB.profiles && DB.profiles.me; if (base && isSetKind(p)) return p.dbSet[p.dbSet.length - 1];
+      if (!base || !p || !p.inv || !ENGINE.capOf(p.inv)) return base; return ENGINE.capLimit(p.inv, p.handle, (p.dbMax || {})[n === 1 ? 'one' : 'two'], n); };
     Object.defineProperty(g, 'cap', { configurable: true, enumerable: true, get: () => capBy(2) });
     Object.defineProperty(g, 'cap1', { configurable: true, enumerable: true, get: () => capBy(1) });
+    Object.defineProperty(g, 'dbSet', { configurable: true, enumerable: false, get: () => { const p = DB && DB.profiles && DB.profiles.me; return isSetKind(p) ? p.dbSet.slice() : null; } });  // з 3.28.0 — для тренера (coachctx)
     /* вправи з історії, яких уже немає в програмі (змінили місце, обладнання чи обмеження), — «вибулі»: назва в історії,
        графіки й рекорди в «Прогресі», обсяг у звітах лишаються; у тренування й заміни вони не потрапляють */
     const pr = DB && DB.profiles && DB.profiles.me, first = answers.sex === 'f' ? 'her' : 'him', other = first === 'her' ? 'him' : 'her';
@@ -56,7 +59,7 @@ window.APP_START = () => {
     const a = DB.custom && DB.custom.answers, p = DB.profiles && DB.profiles.me; if (!a || !p) return;
     const patch = {}, me = p.me || {}, srt = (x) => (x || []).slice().sort().join();
     if (Array.isArray(p.days) && p.days.length >= 2 && p.days.length <= GEN.maxDays(a) && srt(p.days) !== srt(a.days)) patch.days = p.days.slice().sort();
-    if (p.handle !== undefined && p.handle !== a.handle) patch.handle = p.handle;
+    if (p.handle !== undefined && p.handle !== a.handle && !isSetKind(p)) patch.handle = p.handle;  // ряд ваг (з 3.28.0) — гриф 0 лише в профілі
     const ks = p.units === 'lb' ? ['10', '5', '2.5'] : ['5', '2.5', '1.25'];  // набір у фунтах — свої розміри (з 3.18.0)
     if (p.inv && ks.some((k) => Number(p.inv[k]) !== Number((a.inv || {})[k]))) patch.inv = Object.assign({}, p.inv);
     if (me.age >= 16 && me.age <= 85 && me.age !== Number(a.age)) patch.age = me.age;
@@ -154,6 +157,41 @@ window.APP_START = () => {
   const dbMaxHint = (o) => { const u = MU('weight', o.units === 'lb'), H = Number(o.handle) || 0;
     return LL('З ваших дисків: кожна з двох гантелей — до ', 'From your plates: each of two dumbbells — up to ') + fmt(dbMaxAuto(o.inv, o.handle, 2)) + ' ' + u + LL('; усі диски на одну — ', '; all plates on one — ')
       + fmt(Math.round((H + ENGINE.capOne(o.inv || {})) * 100) / 100) + ' ' + u + LL(', якщо вміщаються на гриф. Вкажіть, скільки реально збираєте. На межі програма додає повторення, потім підхід.', ' if they fit on the handle. Enter what you can actually load. At the limit, the program adds reps, then a set.'); };
+  /* тип гантелей (з 3.28.0; слово Alexа 26.11 «Так, роби» на «два типи: з дисками / регульовані чи готовий набір»): 'plates' — гриф + диски, як було;
+     'set' — ряд ваг однієї гантелі (dbSet, за зростанням, в одиницях профілю): вага в журналі = вага гантелі (гриф 0), крок — сусідня вага ряду,
+     межа — найбільша вага ряду для вправ з однією й двома гантелями. function — щоб було доступне й під час першої збірки програми */
+  function isSetKind(o) { return !!o && o.dbKind === 'set' && Array.isArray(o.dbSet) && o.dbSet.length > 0; }
+  function dbGrid(o) { return isSetKind(o) ? o.dbSet.slice() : ENGINE.stepFor((o || {}).inv); }
+  /* ряд з рядка: роздільник — пробіл чи «;», кома в числі — десяткова («2,5 3,5 5»); кома між числами без пробілу — помилка */
+  function parseSet(str) {
+    const out = []; let bad = false;
+    String(str || '').trim().split(/[\s;]+/).forEach((t) => { if (!t) return; const x = Number(t.replace(/,$/, '').replace(',', '.')); if (isFinite(x) && x > 0) out.push(Math.round(x * 100) / 100); else bad = true; });
+    return { set: out.filter((x, i) => out.indexOf(x) === i).sort((m, n) => m - n), bad };
+  }
+  function setErr(r, lb) {
+    if (r.bad) return LL('Розділяйте ваги пробілом, наприклад: 2,5 3,5 5', 'Separate the weights with spaces, for example: 2.5 3.5 5');
+    if (!r.set.length) return LL('Впишіть ваги однієї гантелі, які на ній можна виставити', 'Enter the weights one dumbbell can be set to');
+    if (r.set[r.set.length - 1] > (lb ? 250 : 120)) return LL('Найбільша вага — до ', 'Heaviest weight — up to ') + (lb ? '250 lb' : LL('120 кг', '120 kg'));
+    return '';
+  }
+  const setTxt = (set) => (set || []).map(fmt).join(' ');
+  const setPrev = (set, lb) => (set && set.length ? LL('Розпізнано: ', 'Recognized: ') + set.map(fmt).join(' · ') + ' ' + MU('weight', lb) + LL(' — найбільша ', ' — heaviest ') + fmt(set[set.length - 1]) + LL(', вона ж межа для однієї й двох гантелей.', ', also the limit for one and two dumbbells.') : '');
+  const setTo = (set, toLb) => { const f = toLb ? ENGINE.LB : 1 / ENGINE.LB, out = (set || []).map((x) => Math.round(x * f * 2) / 2).filter((x) => x > 0); return out.filter((x, i) => out.indexOf(x) === i).sort((m, n) => m - n); };
+  const kindSeg = (act, cur) => `<div class="seg" style="margin:8px 0">${[['plates', LL('З дисками', 'With plates')], ['set', LL('Регульовані або набір', 'Adjustable or a set')]].map(([v, l]) => `<button type="button" class="${cur === v ? 'on' : ''}" data-act="${act}" data-v="${v}">${l}</button>`).join('')}</div>`;
+  /* зміна типу гантелей при наявній історії: вага журналу гантельних вправ — без грифа (диски) → з грифом (вага гантелі) і назад; загальна вага в руках
+     не змінюється (як переведення одиниць, logToUnits) */
+  function logToKind(p, prog, h0, h1) {
+    if (Math.abs((Number(h0) || 0) - (Number(h1) || 0)) < 1e-9) return;
+    (p.sessions || []).forEach((s) => (s.sets || []).forEach((x) => {
+      const ex = prog && prog.ex[x.ex]; if (!ex || x.load === null || x.load === undefined || x.load === '' || !(Number(x.load) >= 0)) return;
+      if (ex.type === 'db' || ex.type === 'dbopt' || (ex.type === 'time' && ex.load)) x.load = Math.max(0, Math.round((Number(x.load) + (Number(h0) || 0) - (Number(h1) || 0)) * 100) / 100);
+    }));
+  }
+  /* на крок легше для гантелей і тренажерів: ряд ваг — попередня вага ряду (нижче найменшої — та сама) */
+  function lighter(ex, st, L) {
+    if (ENGINE.isSet(st) && !isMach(ex)) { const lo = ENGINE.gDown(st, L); return lo === null ? L : lo; }
+    return Math.max(0, Math.round((L - st) * 100) / 100);
+  }
   /* підказка поля диска у фунтах (у кг — з tips.js): найменший — ще й про крок */
   const invTip = (k, i) => (i < 2 ? LL(`Скільки у вас дисків по ${fmt(k)} lb — на обидві гантелі разом.`, `How many ${k} lb plates you have — for both dumbbells combined.`)
     : LL(`Скільки дисків по ${fmt(k)} lb. Від 4 штук вага росте кроком 5 lb, інакше — 10 lb.`, `How many ${k} lb plates. With 4 or more, the weight goes up in 5 lb steps; otherwise in 10 lb steps.`));
@@ -384,12 +422,13 @@ window.APP_START = () => {
   /* вага журналу в інших одиницях: гантелі — з округленням до кроку дисків нового набору (inv — уже в нових одиницях), тренажери — до кроку тренажера;
      еспандер (рівень) і вага тіла — без перерахунку. Одна функція для «Більше» → «Одиниці» і для зміни одиниць у «Змінити відповіді» (з 3.27.7:
      до того анкета міняла лише одиниці, диски й гриф, а числа журналу лишались старими — 27,5 кг ставали «27,5 lb»; знайдено оглядом 26.10) */
-  function logToUnits(p, prog, toLb, inv) {
+  function logToUnits(p, prog, toLb, inv, set) {
     const f = toLb ? ENGINE.LB : 1 / ENGINE.LB, step = ENGINE.stepFor(inv), snap = (x, st) => Math.max(0, Math.round(Math.round(x / st) * st * 100) / 100);
+    const near = (x) => set.reduce((b, y) => (Math.abs(y - x) < Math.abs(b - x) ? y : b), set[0]);  // ряд ваг (з 3.28.0) — найближча вага нового ряду
     (p.sessions || []).forEach((s) => (s.sets || []).forEach((x) => {
       const ex = prog && prog.ex[x.ex]; if (!ex || x.load === null || x.load === undefined || x.load === '' || !(Number(x.load) >= 0)) return;
       if (ex.type === 'mach') x.load = snap(Number(x.load) * f, (ex.step || 5) * (toLb ? 2 : 1));
-      else if (ex.type === 'db' || ex.type === 'dbopt' || (ex.type === 'time' && ex.load)) x.load = snap(Number(x.load) * f, step);
+      else if (ex.type === 'db' || ex.type === 'dbopt' || (ex.type === 'time' && ex.load)) x.load = set && set.length && Number(x.load) > 0 ? near(Number(x.load) * f) : snap(Number(x.load) * f, step);
     }));
   }
   function unitsSet(v) {
@@ -398,9 +437,10 @@ window.APP_START = () => {
     if (!confirm(LL('Перевести ваги журналу? Вага округлиться до дисків нового набору.', 'Convert the weights in your log? They will be rounded to the plates of the new set.'))) return;
     const toLb = v === 'lb', from = PLATES(!toLb), to = PLATES(toLb);
     const inv = {}; to.forEach((k, i) => { inv[k] = (p.inv || {})[from[i]] || 0; });
-    logToUnits(p, PROGRAMS[DB.active], toLb, inv);
-    p.inv = inv; p.handle = gripTo(p.handle, toLb); p.units = v; p.dbMax = dbMaxTo(p.dbMax, toLb);
-    if (DB.active === 'me' && DB.custom && DB.custom.answers) { DB.custom.answers.units = v; DB.custom.answers.inv = Object.assign({}, inv); DB.custom.answers.handle = p.handle; DB.custom.answers.dbMax = p.dbMax ? Object.assign({}, p.dbMax) : null; }
+    const set2 = isSetKind(p) ? setTo(p.dbSet, toLb) : null;  // ряд ваг (з 3.28.0) — у нових одиницях
+    logToUnits(p, PROGRAMS[DB.active], toLb, inv, set2);
+    p.inv = inv; p.handle = set2 ? 0 : gripTo(p.handle, toLb); p.units = v; p.dbMax = dbMaxTo(p.dbMax, toLb); if (set2) { p.dbSet = set2; if (p.handlePlates !== undefined) p.handlePlates = gripTo(p.handlePlates, toLb); }
+    if (DB.active === 'me' && DB.custom && DB.custom.answers) { DB.custom.answers.units = v; DB.custom.answers.inv = Object.assign({}, inv); DB.custom.answers.handle = p.handle; DB.custom.answers.dbMax = p.dbMax ? Object.assign({}, p.dbMax) : null; if (set2) DB.custom.answers.dbSet = set2.slice(); }
     save(); location.reload();
   }
   function langCard() {
@@ -430,6 +470,8 @@ window.APP_START = () => {
         ui.q.a.inv = {}; to.forEach((k, i) => { ui.q.a.inv[k] = Number(src[from[i]]) || 0; });
         ui.q.a.handle = plb === lb ? h : gripTo(h, lb);
       }
+      if (!ui.q.a.dbKind) { ui.q.a.dbKind = isSetKind(p) ? 'set' : 'plates'; if (isSetKind(p)) ui.q.a.dbSet = p.dbSet.slice(); }  // з 3.28.0 — тип гантелей з профілю
+      if (isSetKind(p) && p.handlePlates !== undefined && !(ui.q.a.handle > 0)) ui.q.a.handle = p.handlePlates;  // гриф для типу «з дисками» — колишній
       /* зміна анкети (з 3.27.0; слово Alexа 25.10: «приймаю рекомендації»): одразу «Ваші відповіді» — змінити лише потрібне, а не 9 кроків з початку */
       if (ui.q.edit) ui.q.step = qSteps(ui.q.a).length - 1;
     }
@@ -442,6 +484,7 @@ window.APP_START = () => {
     const lb = a.units === 'lb';
     ['age', 'height', 'weight'].forEach((k) => { const x = v('q' + k); if (x !== undefined) a[k] = k === 'height' ? HDin(num(x), lb) : k === 'weight' ? BWin(num(x), lb) : num(x); });  // зріст і вага — завжди метрично
     if (v('qHandle') !== undefined) { const x = num(v('qHandle')); a.handle = x === null ? null : lb ? x : x / 1000; }  // кг-профіль: поле в грамах
+    if (v('qSet') !== undefined) { q.setStr = v('qSet'); a.dbSet = parseSet(q.setStr).set; }  // ряд ваг (з 3.28.0)
     PLATES(lb).forEach((k, i) => { const x = v(QINV(lb)[i]); if (x !== undefined) a.inv[k] = num(x); });
     [['two', 'qMax2', 2], ['one', 'qMax1', 1]].forEach(([k, id, n]) => { const x = v(id); if (x === undefined) return; const y = num(x), auto = dbMaxAuto(a.inv, a.handle, n); a.dbMax = Object.assign({ two: null, one: null }, a.dbMax || {}); a.dbMax[k] = y === null || Math.abs(y - auto) < 0.005 ? null : y; });  // збігається з розрахованим — «з дисків» (з 3.27.27)
   }
@@ -449,7 +492,9 @@ window.APP_START = () => {
     const a = qState().a, e = GEN.check(a).errors, out = {};
     QFIELDS[step].forEach((k) => { if (e[k]) out[k] = TR(e[k]); });
     if (a.units === 'lb') { if (out.height) out.height = LL('Зріст — від 51 до 86 дюймів', 'Height — 51 to 86 in'); if (out.weight) out.weight = LL('Вага — від 89 до 440 lb', 'Weight — 89 to 440 lb'); }  // межі 130–220 см і 40–200 кг після перерахунку
-    if (step === 'equip' && a.equip.indexOf('db') >= 0) {
+    if (step === 'equip' && a.equip.indexOf('db') >= 0 && a.dbKind === 'set') {  // ряд ваг (з 3.28.0)
+      const e2 = setErr(parseSet(qState().setStr !== undefined ? qState().setStr : setTxt(a.dbSet)), a.units === 'lb'); if (e2) out.dbSet = e2;
+    } else if (step === 'equip' && a.equip.indexOf('db') >= 0) {
       if (a.units === 'lb' ? !(a.handle >= 0 && a.handle <= 25) : !gripOk(a.handle === null || a.handle === undefined ? null : a.handle * 1000)) out.handle = a.units === 'lb' ? LL('Вага грифа — від 0 до 25 lb', "Handle weight must be between 0 and 25 lb") : GRIP_ERR();
       if (PLATES(a.units === 'lb').some((k) => !(a.inv[k] >= 0 && a.inv[k] <= 40 && Number.isInteger(a.inv[k])))) out.inv = LL('Кількість дисків — ціле число від 0 до 40', "Number of plates must be a whole number from 0 to 40");
       else if (!(PLATES(a.units === 'lb').reduce((t, k) => t + (a.inv[k] || 0), 0) > 0)) out.inv = LL('Вкажіть, скільки дисків є', "Enter how many plates you have");
@@ -481,8 +526,9 @@ window.APP_START = () => {
       const db = a.equip.indexOf('db') >= 0, mk = Object.keys(GEN.MACH), allM = mk.every((k) => a.equip.indexOf(k) >= 0);
       body = `${LL(`<h1>Що є вдома</h1><p class="muted small">Можна обрати кілька. Для тяг (спина) потрібні гантелі, петля або блок.</p>
       <div class="pick">`, `<h1>What you have at home</h1><p class="muted small">Pick all that apply. For rows (back), you need dumbbells, a resistance band, or a cable machine.</p>
-      <div class="pick">`)}${opt('qEquip', 'db', LL('Гантелі з дисками', "Plate-loaded dumbbells"), LL('розбірні: гриф + диски', "adjustable: handle + plates"), db)}${opt('qEquip', 'band', LL('Петля-еспандер', "Resistance band"), LL('резинка з кріпленням до дверей', "band with a door anchor"), a.equip.indexOf('band') >= 0)}${opt('qEquip', 'bench', LL('Лава для жиму', "Weight bench"), LL('для жиму з повною амплітудою, з гантелями', "for a full-range press, with dumbbells"), a.equip.indexOf('bench') >= 0)}${opt('qEquip', 'miniband', LL('Фітнес-гумки (кільця)', "Mini loop bands"), LL('для розтяжки наприкінці тренування', "for stretching at the end of a workout"), a.equip.indexOf('miniband') >= 0)}</div>${BAND_NOTE()}${err('equip')}
-      ${db ? `${LL(`<div class="card"><b>Ваші гантелі</b>`, `<div class="card"><b>Your dumbbells</b>`)}${(a.units === 'lb' ? numIn('qHandle', LL('Вага одного грифа без дисків, lb', 'Weight of one handle without plates, lb'), a.handle, 'decimal') : numIn('qHandle', LL('Вага одного грифа без дисків, г', 'Weight of one handle without plates, g'), a.handle === null || a.handle === undefined ? a.handle : a.handle * 1000, 'numeric'))}${err('handle')}${LL(`
+      <div class="pick">`)}${opt('qEquip', 'db', LL('Гантелі', 'Dumbbells'), LL('з дисками, регульовані або готовий набір', 'plate-loaded, adjustable, or a fixed set'), db)}${opt('qEquip', 'band', LL('Петля-еспандер', "Resistance band"), LL('резинка з кріпленням до дверей', "band with a door anchor"), a.equip.indexOf('band') >= 0)}${opt('qEquip', 'bench', LL('Лава для жиму', "Weight bench"), LL('для жиму з повною амплітудою, з гантелями', "for a full-range press, with dumbbells"), a.equip.indexOf('bench') >= 0)}${opt('qEquip', 'miniband', LL('Фітнес-гумки (кільця)', "Mini loop bands"), LL('для розтяжки наприкінці тренування', "for stretching at the end of a workout"), a.equip.indexOf('miniband') >= 0)}</div>${BAND_NOTE()}${err('equip')}
+      ${db && a.dbKind === 'set' ? `${LL(`<div class="card"><b>Ваші гантелі</b>`, `<div class="card"><b>Your dumbbells</b>`)}${kindSeg('qDbKind', 'set')}<label class="f" for="qSet">${LL('Ваги однієї гантелі, через пробіл, ', 'Weights of one dumbbell, separated by spaces, ') + MU('weight', a.units === 'lb')}</label><input id="qSet" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${LL('2,5 3,5 5 6 7 8', '5 7.5 10 12.5 15')}" value="${esc(q.setStr !== undefined ? q.setStr : setTxt(a.dbSet))}"><p class="tiny muted" id="qSetPrev">${esc(setPrev(parseSet(q.setStr !== undefined ? q.setStr : setTxt(a.dbSet)).set, a.units === 'lb'))}</p>${err('dbSet')}</div>` : ''}
+      ${db && a.dbKind !== 'set' ? `${LL(`<div class="card"><b>Ваші гантелі</b>`, `<div class="card"><b>Your dumbbells</b>`)}${kindSeg('qDbKind', 'plates')}${(a.units === 'lb' ? numIn('qHandle', LL('Вага одного грифа без дисків, lb', 'Weight of one handle without plates, lb'), a.handle, 'decimal') : numIn('qHandle', LL('Вага одного грифа без дисків, г', 'Weight of one handle without plates, g'), a.handle === null || a.handle === undefined ? a.handle : a.handle * 1000, 'numeric'))}${err('handle')}${LL(`
         <label class="f">Скільки дисків разом на обидві гантелі</label><div class="grid3"><div>`, `
         <label class="f">Total plates for both dumbbells</label><div class="grid3"><div>`)}${PLATES(a.units === 'lb').map((k, i) => numIn(QINV(a.units === 'lb')[i], fmt(k) + ' ' + MU('weight', a.units === 'lb'), a.inv[k], undefined, a.units === 'lb' ? invTip(k, i) : '')).join('</div><div>')}</div></div>${err('inv')}${LL('<label class="f">Найбільша вага однієї гантелі (гриф + диски)</label>', '<label class="f">Heaviest single dumbbell (handle + plates)</label>')}<div class="grid2"><div>${numIn('qMax2', LL('вправи з двома гантелями, ', 'two-dumbbell exercises, ') + MU('weight', a.units === 'lb'), dbMaxVal(a, 2), 'decimal', LL('Найважча гантель, яку збираєте, коли в руках дві однакові.', 'The heaviest dumbbell you can load when you hold two identical ones.'))}</div><div>${numIn('qMax1', LL('з однією гантеллю, ', 'one-dumbbell exercises, ') + MU('weight', a.units === 'lb'), dbMaxVal(a, 1), 'decimal', LL('Найважча одна гантель: на один гриф можна надіти більше дисків — скільки вміщається.', 'The heaviest single dumbbell: one handle can take more plates — as many as fit.'))}</div></div>${err('dbMax')}<p class="tiny muted">${esc(dbMaxHint(a))}</p></div>` : ''}${LL(`
       <h2>Тренажери вдома</h2><p class="muted small">Ті самі вправи, що в залі: історія й рекорди спільні, вагу застосунок рахує окремо для дому й залу. Додати чи прибрати можна будь-коли: «Більше» → «Обладнання вдома».</p>
@@ -510,7 +556,7 @@ window.APP_START = () => {
         ${row('goal', LL('Мета', "Goal"), esc(TR(GEN.goalText(a))))}
         ${row('level', LL('Досвід', "Experience"), a.level === 'exp' ? LL('тренуюсь регулярно', "I train regularly") : a.level === 'new' ? LL('новачок', "beginner") : '—')}
         ${row('place', LL('Де', "Where"), esc(TR(GEN.PLACES[a.place] || '').toLowerCase() + (a.place === 'gym' && a.equip.indexOf('miniband') >= 0 ? ' · ' + LL('фітнес-гумки', 'mini loop bands') : '')))}
-        ${a.place === 'gym' ? '' : row('equip', LL('Обладнання вдома', "Home equipment"), esc(kitText(a.equip)))}
+        ${a.place === 'gym' ? '' : row('equip', LL('Обладнання вдома', "Home equipment"), esc(kitText(a.equip, false, a.dbKind)))}
         ${row('limits', LL('Здоровʼя', "Health"), lim.length ? lim.map((x) => ({ back: LL('спина', "back"), knees: LL('коліна', "knees"), shoulders: LL('плечі', "shoulders"), heart: LL('тиск/серце', "blood pressure/heart"), pregnant: LL('вагітність', "pregnancy") }[x])).join(', ') : LL('без обмежень', "no limitations"))}
         ${row('days', LL('Дні', "Days"), GEN.DAYS.filter(([d]) => a.days.indexOf(d) >= 0).map(([, l]) => TR(l)).join(', '))}</ul></div>
         ${blk ? `<div class="note b small">${esc(TR(blk))}</div>` : ''}
@@ -528,6 +574,7 @@ window.APP_START = () => {
       <button type="button" class="pri big" data-act="qNext">${last ? (q.edit ? LL('Оновити програму', "Update program") : LL('Скласти програму', "Build my program")) : q.ret ? LL('Готово', "Done") : LL('Далі', "Next")}</button></div>
       ${q.step || q.edit ? '' : brokenNote()}${q.step || q.edit ? '' : LL('<p></p><label class="btn ghost" style="display:block;text-align:center">Є резервна копія? Відновити<input type="file" id="restoreIn" accept=".json,application/json" style="display:none"></label>', "<p></p><label class=\"btn ghost\" style=\"display:block;text-align:center\">Have a backup? Restore<input type=\"file\" id=\"restoreIn\" accept=\".json,application/json\" style=\"display:none\"></label>")}`;
     const ri = document.getElementById('restoreIn'); if (ri) ri.onchange = (e) => { if (e.target.files && e.target.files[0]) restore(e.target.files[0]); };
+    const qs = document.getElementById('qSet'); if (qs) qs.oninput = () => { const pv = document.getElementById('qSetPrev'); if (pv) pv.textContent = setPrev(parseSet(qs.value).set, qState().a.units === 'lb'); };  // з 3.28.0 — що розпізнано
   }
   /* усі тренажери разом: усі є — зняти всі, інакше — додати відсутні */
   function allMach(list) { const mk = Object.keys(GEN.MACH), all = mk.every((k) => list.indexOf(k) >= 0); mk.forEach((k) => { const i = list.indexOf(k); if (all && i >= 0) list.splice(i, 1); else if (!all && i < 0) list.push(k); }); }
@@ -542,9 +589,14 @@ window.APP_START = () => {
     PROGRAMS.me = buildMe(DB.custom.answers);
     const fresh = !DB.profiles.me;
     if (fresh) DB.profiles.me = newProfile('me');
-    const p = DB.profiles.me, was = p.units === 'lb' ? 'lb' : 'kg';
+    const p = DB.profiles.me, was = p.units === 'lb' ? 'lb' : 'kg', kindWas = isSetKind(p), h0 = Number(p.handle) || 0;
     p.days = a.days.slice().sort(); p.handle = a.handle; p.units = a.units === 'lb' ? 'lb' : 'kg'; p.inv = {}; PLATES(p.units === 'lb').forEach((k) => { p.inv[k] = a.inv[k] || 0; }); p.dbMax = a.dbMax ? Object.assign({}, a.dbMax) : null;  // з 3.27.27
-    if (!fresh && was !== p.units) logToUnits(p, PROGRAMS.me, p.units === 'lb', p.inv);  // з 3.27.7 — як «Більше» → «Одиниці» (гриф і диски вже в нових одиницях)
+    if (!fresh && was !== p.units) logToUnits(p, PROGRAMS.me, p.units === 'lb', p.inv, a.dbKind === 'set' && Array.isArray(a.dbSet) && a.dbSet.length ? a.dbSet : null);  // з 3.27.7 — як «Більше» → «Одиниці» (гриф і диски вже в нових одиницях)
+    /* тип гантелей (з 3.28.0): ряд ваг — гриф 0 (вага в журналі = вага гантелі); з дисків на ряд і назад — журнал перераховано, вага в руках та сама */
+    const toSet = a.dbKind === 'set' && Array.isArray(a.dbSet) && a.dbSet.length > 0;
+    p.dbKind = toSet ? 'set' : 'plates'; if (toSet) p.dbSet = a.dbSet.slice();
+    if (toSet) { if (!kindWas) p.handlePlates = h0; p.handle = 0; }
+    if (!fresh && (kindWas || toSet) && Math.abs(h0 - (Number(p.handle) || 0)) > 1e-9 && was === p.units) logToKind(p, PROGRAMS.me, h0, p.handle);
     p.me = Object.assign({}, p.me || {}, { height: a.height, age: a.age });
     if (!fresh) { keepWeek(p, oldPw, PROGRAMS.me); if (oldPw && oldPw !== PROGRAMS.me.perWeek) daysToast(PROGRAMS.me.perWeek); }
     if (p.draft) p.draft = null;
@@ -573,8 +625,8 @@ window.APP_START = () => {
     return at.length ? at : all;
   }
   /* домашнє обладнання словами; short — коротко (тренажерів — числом) */
-  const kitText = (eq, short) => {
-    const mk = Object.keys(GEN.MACH).filter((k) => eq.indexOf(k) >= 0), parts = [eq.indexOf('db') >= 0 ? LL('гантелі з дисками', "plate-loaded dumbbells") : '', eq.indexOf('band') >= 0 ? LL('петля', "resistance band") : '', eq.indexOf('bench') >= 0 ? LL('лава', 'weight bench') : '', eq.indexOf('miniband') >= 0 ? LL('фітнес-гумки', 'mini loop bands') : ''];
+  const kitText = (eq, short, kind) => {
+    const mk = Object.keys(GEN.MACH).filter((k) => eq.indexOf(k) >= 0), parts = [eq.indexOf('db') >= 0 ? (kind === 'set' ? LL('регульовані гантелі чи набір', 'adjustable dumbbells or a set') : LL('гантелі з дисками', "plate-loaded dumbbells")) : '', eq.indexOf('band') >= 0 ? LL('петля', "resistance band") : '', eq.indexOf('bench') >= 0 ? LL('лава', 'weight bench') : '', eq.indexOf('miniband') >= 0 ? LL('фітнес-гумки', 'mini loop bands') : ''];
     if (mk.length === Object.keys(GEN.MACH).length) parts.push(LL('усі тренажери, як у залі', "all gym machines"));
     else if (mk.length) parts.push(short ? plural(mk.length, LL('тренажер', "machine"), LL('тренажери', "machines"), LL('тренажерів', "machines")) : mk.map((k) => TR(GEN.MACH[k][0]).toLowerCase()).join(', '));
     return parts.filter(Boolean).join(', ');
@@ -615,6 +667,7 @@ window.APP_START = () => {
   const sideTxt = (pl) => SIDE_TXT() + fmt(sideSum(pl.side)) + KG(LL(' кг', ' kg'));
   function plateLine(ex, it, load) {
     if (!hasKg(ex) || load === null || load === undefined || load === '') return '';
+    if (isSetKind(P())) return P().dbSet.some((x) => Math.abs(x - Number(load)) < 1e-9) ? '' : `<span class="plt">⚠ ${esc(LL('такої ваги у вашому ряду немає', 'this weight isn’t in your set'))}</span>`;  // ряд ваг (з 3.28.0) — без дисків
     const pl = ENGINE.plates(load, P().inv, ENGINE.dbCountOf(ex, it.variant), ENGINE.capFor(G(), ex, it.variant), isLb() ? 'lb' : 'kg');
     return `<span class="plt">${pl.ok ? (pl.side.length ? sideTxt(pl) : LL('лише гриф', "handle only")) : '⚠ ' + esc(pl.text)}</span>`;
   }
@@ -622,6 +675,7 @@ window.APP_START = () => {
   /* ---------- чернетка тренування ---------- */
   function plateSide(ex, it, load) {
     if (!hasKg(ex) || load === null || load === undefined || load === '') return null;
+    if (isSetKind(P())) return [];  // ряд ваг (з 3.28.0) — дисків немає, голосом лише вага
     const pl = ENGINE.plates(load, P().inv, ENGINE.dbCountOf(ex, it.variant), ENGINE.capFor(G(), ex, it.variant), isLb() ? 'lb' : 'kg');
     return pl.ok ? (pl.side.length ? [sideSum(pl.side)] : []) : null;  // голосом — теж лише всього з кожного боку (з 3.27.20)
   }
@@ -648,7 +702,7 @@ window.APP_START = () => {
     if (o.ra && o.ra.act === 'skip') { skipped = true; note = LL('Сьогодні без цієї вправи — бережемо поперек.', "Skipping this exercise today — protecting your lower back."); }
     if (o.ra && o.ra.act === 'light') {
       const st = isMach(ex) ? loadStep(ex, it.ex, o.where) : step;
-      let less = false; sets.forEach((s) => { if (typeof s.load === 'number' && s.load > 0) { s.load = Math.max(0, Math.round((s.load - st) * 100) / 100); less = true; } });
+      let less = false; sets.forEach((s) => { if (typeof s.load === 'number' && s.load > 0) { const nl = lighter(ex, st, s.load); if (nl !== s.load) { s.load = nl; less = true; } } });
       note = (less ? LL('Спина ниє: вага на крок нижча, запас 3. ', "Back feels achy: one step lighter, 3 RIR. ") : LL('Спина ниє: запас 3, рух повільний і плавний. ', "Back feels achy: 3 RIR, slow and smooth reps. ")) + note;
     }
     /* «Болить суглоб» у минулих тренуваннях (з 3.21.5; слово Alexа 24.10, пункт 7): раз — вага на крок нижча й запас 3; двічі поспіль
@@ -656,7 +710,7 @@ window.APP_START = () => {
     const hurt = ENGINE.painRun(p.sessions, it.ex);
     if (hurt) {
       const st = isMach(ex) ? loadStep(ex, it.ex, o.where) : step;
-      let less = false; if (!(o.ra && o.ra.act === 'light')) sets.forEach((s) => { if (typeof s.load === 'number' && s.load > 0) { s.load = Math.max(0, Math.round((s.load - st) * 100) / 100); less = true; } });
+      let less = false; if (!(o.ra && o.ra.act === 'light')) sets.forEach((s) => { if (typeof s.load === 'number' && s.load > 0) { const nl = lighter(ex, st, s.load); if (nl !== s.load) { s.load = nl; less = true; } } });
       note = (hurt >= 2 ? LL('Суглоб болів ', 'Joint pain ') + plural(hurt, LL('тренування', 'workout'), LL('тренування', 'workouts'), LL('тренувань', 'workouts')) + LL(' поспіль: замініть вправу («⋯» → «Замінити») і покажіться лікарю. ', ' in a row: swap the exercise (“⋯” → “Swap”) and see a doctor. ')
         : LL('Минулого разу болів суглоб. ', 'Your joint hurt last time. ')) + (less ? LL('Вага на крок нижча, запас 3. ', 'One step lighter, 3 RIR. ') : LL('Запас 3, рух плавний. ', '3 RIR, smooth reps. ')) + note;
     }
@@ -680,7 +734,7 @@ window.APP_START = () => {
     const p = P(), d = p.draft, prog = G(), it = d && d.items[i]; if (!it || it.variant === v) return rWorkout();
     const W = d.place === 'gym' && prog.gymWorkouts ? prog.gymWorkouts : prog.workouts, src = ((W[d.workout] || {}).items || []).find((x) => x.ex === (it.from || it.ex));
     const base = Object.assign({}, src || { sets: it.sets.filter((x) => x.type !== 'W').length, min: it.min, max: it.max, rest: it.rest }, { ex: it.ex, optional: it.optional });
-    const plan = ENGINE.planFor(prog, d.n), step = ENGINE.stepFor(p.inv), ra = ENGINE.readyAction(prog, it.ex, d.ready, d.items.map((x) => x.ex));
+    const plan = ENGINE.planFor(prog, d.n), step = dbGrid(p), ra = ENGINE.readyAction(prog, it.ex, d.ready, d.items.map((x) => x.ex));
     const fr = makeItem(base, it.ss, plan, step, { ra: ra && ra.act !== 'swap' ? ra : null, from: it.from, myo: it.sets.some((x) => x.type === 'M'), where: d.place, back: d.back, variant: v });
     const done = it.sets.filter((x) => x.type !== 'W' && x.done), nw = fr.sets.filter((x) => x.type !== 'W');
     const work = nw.map((x, k) => done[k] || x).concat(done.slice(nw.length));
@@ -708,7 +762,7 @@ window.APP_START = () => {
       const ns = ENGINE.shortSets(prog, pick, pairs, plan.deload);
       items = pick.map((it) => Object.assign({}, it, { sets: ns[it.ex] || 1, plus: 0, optional: false }));
     }
-    const step = ENGINE.stepFor(p.inv);
+    const step = dbGrid(p);
     const ordered = ENGINE.orderItems(items, pairs);
     const present = ordered.map((o) => o.it.ex);
     /* повернення після перерви (ENGINE.comeback): вага частками від колишньої, без міо й дропів — до відмови не ходимо */
@@ -858,7 +912,7 @@ window.APP_START = () => {
   }
   function placeSheet(wid) {
     /* удома — саме те обладнання, що вказане в анкеті */
-    const eq = (DB.custom && DB.custom.answers && DB.custom.answers.equip) || [], kit = kitText(eq, true);
+    const eq = (DB.custom && DB.custom.answers && DB.custom.answers.equip) || [], kit = kitText(eq, true, isSetKind(P()) ? 'set' : 'plates');
     openSheet(`${LL(`<b>Де тренуєтесь сьогодні?</b><p class="small muted">Від цього залежать вправи тренування.</p>
       <div class="pick">`, `<b>Where are you training today?</b><p class="small muted">This decides which exercises are in your workout.</p>
       <div class="pick">`)}${[['home', LL('Вдома', "At home"), kit], ['gym', LL('У залі', "At the gym"), LL('тренажери й блоки', "machines and cables")]].map(([v, l, d]) => `<button type="button" data-act="place" data-v="${v}" data-w="${wid || ''}"><b>${l}</b><span class="small muted">${d}</span></button>`).join('')}</div>`);
@@ -1022,7 +1076,7 @@ window.APP_START = () => {
     if (it.first && !it.calib && s.type === 'N' && (ex.type === 'db' || ex.type === 'dbopt' || ex.type === 'mach' || (ex.type === 'time' && ex.load))) {
       it.calib = true; const dd = ENGINE.calibrate(s, it.min, it.max);
       if (dd) {
-        const st = isMach(ex) ? loadStep(ex, it.ex, d.place) : ENGINE.stepFor(p.inv), cap = ENGINE.capFor(G(), ex, it.variant), nl = ENGINE.shiftLoad(ex, s.load, dd, st, cap);
+        const st = isMach(ex) ? loadStep(ex, it.ex, d.place) : dbGrid(p), cap = ENGINE.capFor(G(), ex, it.variant), nl = ENGINE.shiftLoad(ex, s.load, dd, st, cap);
         let ch = false; it.sets.forEach((x, k) => { if (k > j && !x.done && !x.touched && x.type !== 'W' && x.load !== nl) { x.load = nl; x.plan = nl; ch = true; } });
         if (ch) s.calib = dd;
       }
@@ -1559,20 +1613,21 @@ window.APP_START = () => {
   }
   function drawKp() {
     const d = P().draft, it = d.items[kp.i], s = it.sets[kp.j], ex = G().ex[it.ex], isRep = kp.f === 'reps';
-    const step = isRep ? (ex.type === 'time' ? 5 : 1) : loadStep(ex, it.ex);
-    const unit = isRep ? (ex.type === 'time' ? LL('с', "sec") : LL('повт.', "reps")) : (ex.type === 'band' ? LL('рівень', "level") : isMach(ex) ? KG(LL('кг', "kg")) : KG(LL('кг дисків на гантель', "kg of plates per dumbbell")));
+    const step = isRep ? (ex.type === 'time' ? 5 : 1) : loadStep(ex, it.ex), grid = !isRep && hasKg(ex) && isSetKind(P()) ? P().dbSet.slice() : null;  // ряд ваг (з 3.28.0)
+    const unit = isRep ? (ex.type === 'time' ? LL('с', "sec") : LL('повт.', "reps")) : (ex.type === 'band' ? LL('рівень', "level") : isMach(ex) ? KG(LL('кг', "kg")) : isSetKind(P()) ? KG(LL('кг — вага гантелі', 'kg — dumbbell weight')) : KG(LL('кг дисків на гантель', "kg of plates per dumbbell")));
     const title = esc(G().ex[it.ex].name) + ' · ' + setName(it, kp.j);
     const v = num(kp.str);
     let extra = '';
     if (!isRep && hasKg(ex)) {
-      const pl = v === null ? null : ENGINE.plates(v, P().inv, ENGINE.dbCountOf(ex, it.variant), ENGINE.capFor(G(), ex, it.variant), isLb() ? 'lb' : 'kg');
+      const pl = v === null || isSetKind(P()) ? null : ENGINE.plates(v, P().inv, ENGINE.dbCountOf(ex, it.variant), ENGINE.capFor(G(), ex, it.variant), isLb() ? 'lb' : 'kg');
       const tot = v === null ? 0 : ENGINE.totalLoad(ex, v, P().handle, it.variant);
       extra = `<p class="small muted" style="text-align:center">${v === null ? (ex.type === 'dbopt' ? LL('без гантелі', "no dumbbell") : '') : (ON_BODY[it.ex] ? LL('гантель: ', 'dumbbell: ') : LL('усього в руках: ', "total in hand: ")) + fmt(tot) + KG(LL(' кг', " kg"))}${pl ? ' · ' + (pl.ok ? (pl.side.length ? sideTxt(pl) : LL('лише гриф', "handle only")) : '⚠ ' + esc(pl.text)) : ''}</p>`;
     }
     const quick = [];
     if (s.prev) quick.push([LL('минулого: ', "last time: ") + (isRep ? s.prev.reps : loadText(ex, s.prev.load)), isRep ? s.prev.reps : s.prev.load]);
     if (!isRep && ex.type === 'dbopt') quick.push([LL('без гантелі', "no dumbbell"), '']);
-    if (!isRep && hasKg(ex)) quick.push([LL('лише гриф', "handle only"), 0]);
+    if (!isRep && hasKg(ex) && grid) { const c = v === null ? (s.load === null || s.load === undefined || s.load === '' ? grid[0] : Number(s.load)) : v, at = grid.reduce((b, x, i2) => (Math.abs(x - c) < Math.abs(grid[b] - c) ? i2 : b), 0); grid.slice(Math.max(0, at - 2), at + 3).forEach((x) => quick.push([fmt(x), x])); }  // ряд ваг — сусідні ваги
+    else if (!isRep && hasKg(ex)) quick.push([LL('лише гриф', "handle only"), 0]);
     if (isRep && it.max > 0) { for (let r = Math.max(1, it.min - 2); r <= it.max + 2 && quick.length < 9; r++) quick.push([String(r), r]); }
     const rir = isRep ? `${LL(`<label class="f">Запас повторень (скільки ще могли б)</label><div class="seg">`, `<label class="f">Reps in reserve (how many more you could do)</label><div class="seg">`)}${[[null, '—'], [0, '0'], [1, '1'], [2, '2'], [3, '3'], [4, '4+']].map(([x, l]) => `<button type="button" class="${kp.rir === x ? 'on' : ''}" data-k="rir" data-v="${x === null ? '' : x}">${l}</button>`).join('')}</div>` : '';
     openSheet(`<div class="sp"><b class="small">${title}${LL(`</b><button type="button" class="sm ghost" data-k="close">Закрити</button></div>
@@ -1582,11 +1637,11 @@ window.APP_START = () => {
       <div class="keys">${['1', '2', '3', '−', '4', '5', '6', '+', '7', '8', '9', '⌫', isRep ? '' : ',', '0', '', 'ok'].map((k) => {
         if (k === '') return '<span></span>';
         if (k === 'ok') return LL('<button type="button" class="ok" data-k="ok">Готово</button>', "<button type=\"button\" class=\"ok\" data-k=\"ok\">Done</button>");
-        if (k === '−' || k === '+') return `<button type="button" class="op" data-k="${k === '+' ? 'inc' : 'dec'}">${k}${fmt(step)}</button>`;
+        if (k === '−' || k === '+') return `<button type="button" class="op" data-k="${k === '+' ? 'inc' : 'dec'}">${k}${grid ? '' : fmt(step)}</button>`;
         if (k === '⌫') return LL('<button type="button" class="op" data-k="bs" aria-label="стерти">⌫</button>', "<button type=\"button\" class=\"op\" data-k=\"bs\" aria-label=\"delete\">⌫</button>");
         return `<button type="button" data-k="d" data-v="${k}">${k}</button>`;
       }).join('')}</div>`);
-    kp.step = step;
+    kp.step = step; kp.grid = grid;
   }
   function kpApply(close) {
     const d = P().draft, it = d.items[kp.i], s = it.sets[kp.j], ex = G().ex[it.ex];
@@ -1607,7 +1662,7 @@ window.APP_START = () => {
     if (k === 'close') { closeSheet(); return; }
     if (k === 'd') { if (kp.fresh) { kp.str = ''; kp.fresh = false; } const ch = b.dataset.v; if (ch === ',' && (kp.str.indexOf(',') >= 0 || kp.f === 'reps')) return; if (kp.str.length < 5) kp.str += ch; }
     if (k === 'bs') { kp.str = kp.fresh ? '' : kp.str.slice(0, -1); kp.fresh = false; }
-    if (k === 'inc' || k === 'dec') { const v = num(kp.str) || 0; const nv = Math.max(0, Math.round((v + (k === 'inc' ? kp.step : -kp.step)) * 100) / 100); kp.str = String(nv).replace('.', DEC); kp.fresh = false; }
+    if (k === 'inc' || k === 'dec') { const v = num(kp.str) || 0; const nv = kp.grid ? (k === 'inc' ? ENGINE.gUp(kp.grid, v, kp.grid[kp.grid.length - 1]) : (ENGINE.gDown(kp.grid, v) === null ? v : ENGINE.gDown(kp.grid, v))) : Math.max(0, Math.round((v + (k === 'inc' ? kp.step : -kp.step)) * 100) / 100); kp.str = String(nv).replace('.', DEC); kp.fresh = false; }  // ряд ваг (з 3.28.0) — сусідня вага ряду
     if (k === 'set') { kp.str = b.dataset.v === '' ? '' : String(b.dataset.v).replace('.', DEC); kp.fresh = false; }
     if (k === 'rir') { kp.rir = b.dataset.v === '' ? null : Number(b.dataset.v); }
     if (k === 'ok') { kpApply(true); return; }
@@ -1945,14 +2000,14 @@ window.APP_START = () => {
     if (!list.length && !bands.length && !machs.length) return '';
     const kg = KG(LL(' кг', ' kg')), w = (x) => fmt(Math.round((h + x.load) * 100) / 100);
     const rows = list.map((x) => {
-      const pl = ENGINE.plates(x.load, p.inv, x.n, x.n === 1 && prog.cap1 ? prog.cap1 : prog.cap, isLb() ? 'lb' : 'kg');
-      return `<li style="display:block"><div class="sp"><b>${w(x)}${kg} × ${x.n}</b><span class="small muted">${pl.ok ? (pl.side.length ? sideTxt(pl) : LL('лише гриф', 'handle only')) : '⚠ ' + esc(pl.text)}</span></div>`
+      const pl = isSetKind(p) ? null : ENGINE.plates(x.load, p.inv, x.n, x.n === 1 && prog.cap1 ? prog.cap1 : prog.cap, isLb() ? 'lb' : 'kg');  // ряд ваг (з 3.28.0) — без дисків
+      return `<li style="display:block"><div class="sp"><b>${w(x)}${kg} × ${x.n}</b><span class="small muted">${!pl ? '' : pl.ok ? (pl.side.length ? sideTxt(pl) : LL('лише гриф', 'handle only')) : '⚠ ' + esc(pl.text)}</span></div>`
         + `<div class="tiny muted">${esc(x.ex.join(' · '))}${x.warm ? LL(' — розминка', ' — warm-up') : ''}</div></li>`;
     }).join('');
     const ws = list.map(w), sum = ws.length > 1 ? ws.slice(0, -1).join(', ') + LL(' і ', ' and ') + ws[ws.length - 1] : ws[0];
     const ln = (a, unit) => a.map((x) => `<li style="display:block"><div class="sp"><span class="small">${esc(x.name)}</span><b>${x.v.sort((m, n) => m - n).map(fmt).join(' / ')}${unit}</b></div></li>`).join('');
     return `<div class="card prep">`
-      + (list.length ? `<p class="small" style="margin:0 0 4px">${LL('Гантелі', 'Dumbbells')}: ${sum}${kg}${LL(' — вага однієї гантелі (гриф і диски); × — скільки штук.', ' — weight of one dumbbell (handle and plates); × — how many.')}</p><ul class="list">${rows}</ul>` : '')
+      + (list.length ? `<p class="small" style="margin:0 0 4px">${LL('Гантелі', 'Dumbbells')}: ${sum}${kg}${(isSetKind(p) ? LL(' — вага однієї гантелі; × — скільки штук.', ' — weight of one dumbbell; × — how many.') : LL(' — вага однієї гантелі (гриф і диски); × — скільки штук.', ' — weight of one dumbbell (handle and plates); × — how many.'))}</p><ul class="list">${rows}</ul>` : '')
       + (bands.length ? `<p class="small" style="margin:8px 0 4px">${LL('Еспандер — рівень (сума номерів джгутів)', 'Band — level (sum of band numbers)')}</p><ul class="list">${ln(bands, '')}</ul>` : '')
       + (machs.length ? `<p class="small" style="margin:8px 0 4px">${LL('Тренажери', 'Machines')}</p><ul class="list">${ln(machs, kg)}</ul>` : '') + '</div>';
   }
@@ -4105,7 +4160,8 @@ window.APP_START = () => {
         <label class="f">Дні тренувань</label><div class="row">`, `</select>
         <label class="f">Workout days</label><div class="row">`)}${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button type="button" class="sm${p.days.indexOf(d) >= 0 ? ' pri' : ''}" data-act="day" data-d="${d}"${p.draft ? ' disabled' : ''}>${DAYS[d]}</button>`).join('')}</div>${DB.custom ? adjacentNote(p.days) + daysVolNote(DB.custom.answers, p.days) : ''}${p.draft ? LL('<p class="tiny muted">Анкета, дні й тиждень — після завершення тренування.</p>', "<p class=\"tiny muted\">Questionnaire, days, and week can be changed after you finish the workout.</p>") : ''}</div>
       ${eqCard(p)}
-      ${hasDb ? `${isLb() ? KG(LL(`<h2>Гантелі</h2><div class="card"><label class="f">Вага грифа без дисків, кг</label><input inputmode="decimal" id="handleIn" value="`, `<h2>Dumbbells</h2><div class="card"><label class="f">Handle weight without plates, kg</label><input inputmode="decimal" id="handleIn" value="`)) : LL(`<h2>Гантелі</h2><div class="card"><label class="f">Вага грифа без дисків, г</label><input inputmode="numeric" id="handleIn" value="`, `<h2>Dumbbells</h2><div class="card"><label class="f">Handle weight without plates, g</label><input inputmode="numeric" id="handleIn" value="`)}${fmt(isLb() ? p.handle : p.handle * 1000)}${LL(`">
+      ${hasDb && (isSetKind(p) || ui.dbKindTo === 'set') ? `${LL('<h2>Гантелі</h2><div class="card">', '<h2>Dumbbells</h2><div class="card">')}${kindSeg('dbKind', 'set')}<label class="f" for="setIn">${LL('Ваги однієї гантелі, через пробіл, ', 'Weights of one dumbbell, separated by spaces, ') + MU('weight')}</label><input id="setIn" autocomplete="off" autocapitalize="off" spellcheck="false"${p.draft ? ' disabled' : ''} placeholder="${LL('2,5 3,5 5 6 7 8', '5 7.5 10 12.5 15')}" value="${esc(setTxt(isSetKind(p) ? p.dbSet : []))}"><p class="tiny muted" id="setPrev">${esc(isSetKind(p) ? setPrev(p.dbSet, isLb()) : LL('Впишіть усі ваги, які можна виставити на одній гантелі, — від найлегшої до найважчої.', 'Enter every weight one dumbbell can be set to — from lightest to heaviest.'))}</p><p class="tiny muted">${LL('Програма радить лише ваги з цього ряду; на крок важче — наступна вага ряду. Великий стрибок — спершу більше повторень.', 'The program only suggests weights from this set; one step heavier is the next weight in it. A big jump — more reps first.')}</p></div>`
+      : hasDb ? `${isLb() ? KG(LL(`<h2>Гантелі</h2><div class="card">${kindSeg('dbKind', 'plates')}<label class="f">Вага грифа без дисків, кг</label><input inputmode="decimal" id="handleIn" value="`, `<h2>Dumbbells</h2><div class="card">${kindSeg('dbKind', 'plates')}<label class="f">Handle weight without plates, kg</label><input inputmode="decimal" id="handleIn" value="`)) : LL(`<h2>Гантелі</h2><div class="card">${kindSeg('dbKind', 'plates')}<label class="f">Вага грифа без дисків, г</label><input inputmode="numeric" id="handleIn" value="`, `<h2>Dumbbells</h2><div class="card">${kindSeg('dbKind', 'plates')}<label class="f">Handle weight without plates, g</label><input inputmode="numeric" id="handleIn" value="`)}${fmt(isLb() ? p.handle : p.handle * 1000)}${LL(`">
         <label class="f">`, `">
         <label class="f">`)}${LL('Диски на обидві гантелі: ', 'Plates for both dumbbells: ')}${PLATES(isLb()).map(fmt).join(' · ')} ${MU('weight')}${LL(' (штук)', ' (count)')}</label><div class="grid3">${PLATES(isLb()).map((k, i) => `<input inputmode="numeric" data-inv="${k}"${isLb() ? ` data-tip="${esc(invTip(k, i))}"` : ''} value="${p.inv[k] || 0}">`).join('')}${LL(`</div>
         <p class="tiny muted">Крок ваги зараз: `, `</div>
@@ -4131,12 +4187,20 @@ window.APP_START = () => {
       const w = Number(e.target.value), pw = G().perWeek || 3, base = cp.cycle === 1 ? (w - 1) * pw : 12 * pw + (cp.cycle - 2) * 8 * pw + (w - 5) * pw;
       p.offset = base - p.sessions.length; save(); toast(LL('Наступне тренування — тиждень ', "Next workout — week ") + w + (cp.cycle > 1 ? LL(' · цикл ', " · cycle ") + cp.cycle : ''));
     };
-    if (hasDb) document.getElementById('handleIn').onchange = (e) => {  // кг-профіль — грами (з 3.19.1)
+    const si = document.getElementById('setIn');  // ряд ваг (з 3.28.0): новий ряд; перехід з дисків — журнал перераховано (вага в руках та сама)
+    if (si) { si.oninput = () => { const pv = document.getElementById('setPrev'); if (pv) pv.textContent = setPrev(parseSet(si.value).set, isLb()); };
+      si.onchange = () => {
+        if (p.draft) { toast(LL('Спершу завершіть тренування', 'Finish your workout first')); si.value = setTxt(isSetKind(p) ? p.dbSet : []); return; }
+        const r = parseSet(si.value), e = setErr(r, isLb()); if (e) { toast(e, false, 6000); return; }
+        if (!isSetKind(p)) { const h0 = Number(p.handle) || 0; p.handlePlates = h0; logToKind(p, G(), h0, 0); p.handle = 0; }
+        p.dbKind = 'set'; p.dbSet = r.set; ui.dbKindTo = null; syncAnswers({ dbKind: 'set', dbSet: r.set.slice() }); save(); toast(LL('Збережено', 'Saved')); rMore();
+      }; }
+    if (hasDb && document.getElementById('handleIn')) document.getElementById('handleIn').onchange = (e) => {  // кг-профіль — грами (з 3.19.1)
       const x = num(e.target.value), lb = isLb();
       if (lb ? (x === null || x < 0 || x > 25) : !gripOk(x)) { toast(lb ? LL('Вага грифа — від 0 до 25 lb', 'Handle weight — 0 to 25 lb') : GRIP_ERR()); e.target.value = fmt(lb ? p.handle : p.handle * 1000); return; }
       const v = lb ? x : x / 1000; p.handle = v; syncAnswers({ handle: v }); save(); toast(LL('Збережено', "Saved"));
     };
-    if (hasDb) [['max2In', 'two', 2], ['max1In', 'one', 1]].forEach(([id, k, n]) => { const el = document.getElementById(id); if (!el) return; el.onchange = () => {  // з 3.27.27
+    if (hasDb && !isSetKind(p)) [['max2In', 'two', 2], ['max1In', 'one', 1]].forEach(([id, k, n]) => { const el = document.getElementById(id); if (!el) return; el.onchange = () => {  // з 3.27.27
       const y = num(el.value), o = { inv: p.inv, handle: p.handle, units: isLb() ? 'lb' : 'kg', dbMax: Object.assign({ two: null, one: null }, p.dbMax || {}) };
       o.dbMax[k] = y === null || Math.abs(y - dbMaxAuto(p.inv, p.handle, n)) < 0.005 ? null : y;
       const e = dbMaxErr(o); if (e) { toast(e, false, 6000); el.value = fmt(dbMaxVal({ inv: p.inv, handle: p.handle, dbMax: p.dbMax }, n)); return; }
@@ -4196,7 +4260,7 @@ window.APP_START = () => {
   function exMenu(i) {
     const d = P().draft, it = d.items[i], ex = G().ex[it.ex];
     const fw = it.sets.find((s) => s.type !== 'W');
-    const canWarm = ENGINE.warmups(ex, fw ? fw.load : null, ENGINE.stepFor(P().inv), G().warm, isMach(ex) ? loadStep(ex, it.ex) : 0).length && !it.sets.some((s) => s.type === 'W');
+    const canWarm = ENGINE.warmups(ex, fw ? fw.load : null, dbGrid(P()), G().warm, isMach(ex) ? loadStep(ex, it.ex) : 0).length && !it.sets.some((s) => s.type === 'W');
     const started = it.sets.some((s) => s.done);
     openSheet(`<div class="sp"><b>${esc(ex.name)}${LL(`</b><button type="button" class="sm ghost" data-act="closeSheet">Закрити</button></div>
       <p class="small muted">`, `</b><button type="button" class="sm ghost" data-act="closeSheet">Close</button></div>
@@ -4267,9 +4331,9 @@ window.APP_START = () => {
     const myo = !!prog.myoFrom && plan.week >= prog.myoFrom && !plan.deload && !d.back;
     /* повернули на вправу з програми — це вже не заміна (раніше писало «Замість „Присідання до крісла“» про саму себе) */
     const from = old.from || old.ex;
-    const nw = makeItem(base, old.ss, plan, ENGINE.stepFor(p.inv), { from: from === to ? null : from, myo, where: d.place, back: d.back || null });
+    const nw = makeItem(base, old.ss, plan, dbGrid(p), { from: from === to ? null : from, myo, where: d.place, back: d.back || null });
     /* у старої вправи був розминковий підхід — і в нової (заміна на відпочинку з 3.27.11 часто припадає саме на першу базову) */
-    if (old.sets.some((s) => s.type === 'W')) { const ex = prog.ex[to], fw = nw.sets.find((s) => s.type !== 'W'); nw.sets = ENGINE.warmups(ex, fw ? fw.load : null, ENGINE.stepFor(p.inv), prog.warm, isMach(ex) ? loadStep(ex, to, d.place) : 0).map((w) => ({ type: 'W', load: w.load, reps: w.reps, rir: null, done: false, pr: [], prev: null, touched: true })).concat(nw.sets); }
+    if (old.sets.some((s) => s.type === 'W')) { const ex = prog.ex[to], fw = nw.sets.find((s) => s.type !== 'W'); nw.sets = ENGINE.warmups(ex, fw ? fw.load : null, dbGrid(p), prog.warm, isMach(ex) ? loadStep(ex, to, d.place) : 0).map((w) => ({ type: 'W', load: w.load, reps: w.reps, rir: null, done: false, pr: [], prev: null, touched: true })).concat(nw.sets); }
     nw.skipped = false; d.items[i] = nw; ENGINE.capTrim(prog, d.items, d.short ? 0 : 55); if (T.id && T.kind === 'rest') { T.next = nextLabel(d); T.view = ''; } save(); closeSheet(); rWorkout();
     talk(LL('Заміна. ', "Switching to ") + prog.ex[to].name + '.');
   }
@@ -4324,12 +4388,14 @@ window.APP_START = () => {
     if (act === 'install') { const ev = installEv; installEv = null; if (ev) { try { ev.prompt(); ev.userChoice.finally(() => render()); } catch (e) { render(); } } else render(); return; }
     if (act === 'langPick') return langPick(b.dataset.v);
     if (act === 'unitsSet') return unitsSet(b.dataset.v);
+    if (act === 'qDbKind') { qRead(); const a = qState().a, v = b.dataset.v === 'set' ? 'set' : 'plates'; if (v !== a.dbKind) { a.dbKind = v; qState().err = false; } return rOnboard(); }  // з 3.28.0
     if (act === 'qUnits') {
       qRead(); const a = qState().a, v = b.dataset.v === 'lb' ? 'lb' : 'kg';
       if (v !== a.units) {  // диски тієї самої кількості — у розмірах нових одиниць; гриф — перерахований
         const from = PLATES(a.units === 'lb'), to = PLATES(v === 'lb'), inv = {}; to.forEach((k, i) => { inv[k] = (a.inv || {})[from[i]]; }); a.inv = inv;
         if (typeof a.handle === 'number') a.handle = gripTo(a.handle, v === 'lb');
         a.dbMax = dbMaxTo(a.dbMax, v === 'lb');
+        if (Array.isArray(a.dbSet)) { a.dbSet = setTo(a.dbSet, v === 'lb'); qState().setStr = undefined; }  // ряд ваг (з 3.28.0) — у нових одиницях
         a.units = v;
       }
       return rOnboard();
@@ -4449,8 +4515,9 @@ window.APP_START = () => {
       else {
         const stp = loadStep(ex, it.ex), cur = (s.load === null || s.load === undefined || s.load === '') ? null : Number(s.load);
         let v;
-        if (cur === null) v = dir > 0 ? (ex.type === 'band' ? 1 : isMach(ex) ? stp : 0) : null;
+        if (cur === null) v = dir > 0 ? (ex.type === 'band' ? 1 : isMach(ex) ? stp : hasKg(ex) && isSetKind(P()) ? P().dbSet[0] : 0) : null;
         else if (cur === 0 && dir < 0 && ex.type === 'dbopt') v = null;
+        else if (hasKg(ex) && isSetKind(P())) v = dir > 0 ? ENGINE.gUp(P().dbSet, cur, loadCap(ex)) : lighter(ex, P().dbSet, cur);  // ряд ваг (з 3.28.0) — сусідня вага ряду
         else v = Math.max(0, Math.min(loadCap(ex), Math.round((cur + stp * dir) * 100) / 100));
         s.load = v;
       }
@@ -4475,7 +4542,7 @@ window.APP_START = () => {
       save(); haptic(); closeSheet(); toast(LL('Дроп-сет додано — одразу після останнього підходу, без відпочинку', "Drop set added — right after the last set, no rest")); return rWorkout();
     }
     if (act === 'addset') { const it = p.draft.items[i], l = it.sets.filter((x) => x.type !== 'W').slice(-1)[0] || it.sets[it.sets.length - 1] || {}; it.sets.push({ type: 'N', load: l.load === undefined ? null : l.load, reps: l.reps === undefined ? null : l.reps, rir: null, done: false, pr: [], prev: null, touched: false, plan: l.plan === undefined ? l.load : l.plan }); save(); closeSheet(); return rWorkout(); }
-    if (act === 'warm') { const it = p.draft.items[i], ex = G().ex[it.ex], fw = it.sets.find((s) => s.type !== 'W'); const ws = ENGINE.warmups(ex, fw ? fw.load : null, ENGINE.stepFor(p.inv), G().warm, isMach(ex) ? loadStep(ex, it.ex) : 0); it.sets = ws.map((w) => ({ type: 'W', load: w.load, reps: w.reps, rir: null, done: false, pr: [], prev: null, touched: true })).concat(it.sets); save(); closeSheet(); return rWorkout(); }
+    if (act === 'warm') { const it = p.draft.items[i], ex = G().ex[it.ex], fw = it.sets.find((s) => s.type !== 'W'); const ws = ENGINE.warmups(ex, fw ? fw.load : null, dbGrid(p), G().warm, isMach(ex) ? loadStep(ex, it.ex) : 0); it.sets = ws.map((w) => ({ type: 'W', load: w.load, reps: w.reps, rir: null, done: false, pr: [], prev: null, touched: true })).concat(it.sets); save(); closeSheet(); return rWorkout(); }
     if (act === 'exmenu') return exMenu(i);
     if (act === 'pain') return painSheet(i);  // з 3.21.5 — «Болить суглоб»
     if (act === 'cycMark') { const c = p.body.cycle = p.body.cycle || [], t = today(); if (c.indexOf(t) < 0) c.push(t); c.sort(); save(); toast(LL('Позначено: початок циклу', 'Marked: period start')); return rBody(); }  // з 3.21.5
@@ -4486,7 +4553,7 @@ window.APP_START = () => {
       it.low = 'extra'; it.sets.push({ type: 'N', load: s0.load, reps: it.min || s0.reps, rir: null, done: false, pr: [], prev: null, touched: true, plan: s0.load, extra: true });
       save(); closeSheet(); toast(LL('Додано ще один підхід — скільки вийде', 'One more set added — as many as you can')); return rWorkout();
     }
-    if (act === 'painLight') { const it = p.draft.items[i], ex = G().ex[it.ex], st = isMach(ex) ? loadStep(ex, it.ex, p.draft.place) : ENGINE.stepFor(p.inv); it.sets.forEach((s) => { if (!s.done && typeof s.load === 'number' && s.load > 0) { s.load = Math.max(0, Math.round((s.load - st) * 100) / 100); s.plan = s.load; } }); save(); closeSheet(); toast(LL('Решта підходів — на крок легше', 'Remaining sets — one step lighter')); return rWorkout(); }
+    if (act === 'painLight') { const it = p.draft.items[i], ex = G().ex[it.ex], st = isMach(ex) ? loadStep(ex, it.ex, p.draft.place) : dbGrid(p); it.sets.forEach((s) => { if (!s.done && typeof s.load === 'number' && s.load > 0) { s.load = lighter(ex, st, s.load); s.plan = s.load; } }); save(); closeSheet(); toast(LL('Решта підходів — на крок легше', 'Remaining sets — one step lighter')); return rWorkout(); }
     if (act === 'painStop') { const it = p.draft.items[i]; if (it.sets.some((s) => s.done)) it.sets = it.sets.filter((s) => s.done); else it.skipped = true; save(); closeSheet(); toast(LL('Вправу завершено — зроблені підходи збережено', 'Exercise finished — the sets you did are saved')); return rWorkout(); }
     if (act === 'painOff') { const ex = p.draft.items[i].ex; p.draft.pain = (p.draft.pain || []).filter((x) => x !== ex); save(); closeSheet(); toast(LL('Позначку прибрано', 'Mark removed')); return rWorkout(); }
     if (act === 'noteSave') { const it = p.draft.items[i]; const v = document.getElementById('exNote').value.trim(); if (v) p.notes[it.ex] = v; else delete p.notes[it.ex]; save(); closeSheet(); toast(LL('Нотатку збережено', "Note saved")); return rWorkout(); }
@@ -4647,6 +4714,15 @@ window.APP_START = () => {
       VOICEPACK.download(id, (d, t) => { if (el) el.textContent = LL('Зберігаю: ', "Saving: ") + (t ? Math.round(d / t * 100) + ' %' : Math.round(d / 1e6) + LL(' МБ', " MB")) + '…'; }).then(() => { toast(LL('Голос збережено в телефоні', "Voice saved on this phone")); packState(); b.disabled = false; }).catch(() => { toast(LL('Не вдалося — перевірте інтернет', "Didn’t work — check your internet")); b.disabled = false; });
       return; }
     if (act === 'tourReset') { S().tour = { v3: true }; S().guide = true; S().guideFrom = p ? p.sessions.length : 0; save(); toast(LL('Навчання покажеться на кожному екрані, а наступні 3 тренування тренер поведе за руку', "The tutorial will show on every screen, and the coach will guide your next 3 workouts hands-on")); view = 'home'; return render(); }
+    /* тип гантелей у «Більше» (з 3.28.0): «Регульовані або набір» — спершу поле ряду (перехід — коли ряд вписано); «З дисками» — одразу, гриф — колишній */
+    if (act === 'dbKind') {
+      const p = P(), v = b.dataset.v === 'set' ? 'set' : 'plates'; if (!p) return;
+      if (p.draft) { toast(LL('Спершу завершіть тренування', 'Finish your workout first')); return; }
+      if (v === 'set') { ui.dbKindTo = 'set'; return rMore(); }
+      ui.dbKindTo = null; if (!isSetKind(p)) return rMore();
+      const h1 = p.handlePlates !== undefined && p.handlePlates !== null ? p.handlePlates : (isLb() ? 2.5 : 1);
+      logToKind(p, G(), 0, h1); p.handle = h1; p.dbKind = 'plates'; syncAnswers({ dbKind: 'plates', handle: h1 }); save(); toast(LL('Гантелі з дисками: гриф ', 'Plate-loaded dumbbells: handle ') + fmt(h1) + ' ' + MU('weight') + LL(' — змініть нижче, якщо інший.', ' — change it below if it’s different.'), false, 5000); return rMore();
+    }
     if (act === 'day') {
       if (p.draft) return;
       const dd = Number(b.dataset.d), nd = p.days.slice(), k = nd.indexOf(dd); if (k >= 0) nd.splice(k, 1); else nd.push(dd); nd.sort();

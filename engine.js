@@ -6,6 +6,26 @@ var ENGINE = (function () {
   function dec(s) { return typeof I18N !== 'undefined' && I18N.lang === 'en' ? String(s) : String(s).replace('.', ','); }
 
   function round1(x) { return Math.round(x * 10) / 10; }
+  /* Ряд ваг (з 3.28.0; слово Alexа 26.11 «Так, роби» на «два типи гантелей: з дисками / регульовані чи готовий набір»): крок гантелей — число
+     (диски: рівний крок, stepFor) або ряд ваг однієї гантелі за зростанням (регульовані чи набір; гриф тоді 0 — вага в журналі = вага гантелі).
+     gFloor — найбільша вага ряду, не більша за x (менше найменшої — найменша); gUp — наступна (не вище межі); gDown — попередня (нижче найменшої — null) */
+  function isSet(st) { return Object.prototype.toString.call(st) === '[object Array]' && st.length > 0; }
+  function r2(x) { return Math.round(x * 100) / 100; }
+  function gFloor(st, x) {
+    if (!isSet(st)) return Math.max(0, r2(Math.floor(x / st + 1e-9) * st));
+    var r = st[0]; for (var i = 0; i < st.length; i++) if (st[i] <= x + 1e-9) r = st[i]; return r;
+  }
+  function gUp(st, L, cap) {
+    if (!isSet(st)) return Math.min(cap, r2(Number(L) + st));
+    for (var i = 0; i < st.length; i++) if (st[i] > Number(L) + 1e-9) return st[i] <= cap + 1e-9 ? st[i] : Number(L);
+    return Number(L);
+  }
+  function gDown(st, L) {
+    if (!isSet(st)) return Number(L) - st >= 0 ? r2(Number(L) - st) : null;
+    var r = null; for (var i = 0; i < st.length; i++) if (st[i] < Number(L) - 1e-9) r = st[i]; return r;
+  }
+  /* скільки повторень вийде на важчій вазі за формулою Еплі (1ПМ = вага × (1 + повторення / 30)) — для нерівного ряду ваг */
+  function epleyReps(L, reps, next) { return next > 0 ? 30 * (L * (1 + reps / 30) / next) - 30 : 0; }
 
   /* Сесія n (0, 1, 2…) → тиждень і тренування. Після 12 тижнів цикл повторюється з тижня 5. */
   function planFor(prog, n) {
@@ -150,7 +170,7 @@ var ENGINE = (function () {
       if (L === null) { out.sets.push({ load: null, reps: Math.max(min, Math.min(max, r.reps || min)) }); continue; }
       /* частка — від усієї ваги снаряда (гантель — разом із грифом), назад у диски на гриф; донизу на крок дисків чи тренажера */
       var x = back.f * (hd + L) - hd;
-      x = Math.max(0, Math.round(Math.floor(Math.min(x, cap) / STEP + 1e-9) * STEP * 100) / 100);
+      x = gFloor(STEP, Math.min(x, cap));
       /* у попередньому тренуванні повернення взяли важче й упорались — не менше за те (до колишньої ваги) */
       var rs = ret && (ret.sets[i] || ret.sets[ret.sets.length - 1]), rl = rs ? nOf(rs) : null;
       if (rl !== null && rl > x && rl <= L && rs.reps >= min) x = rl;
@@ -198,7 +218,7 @@ var ENGINE = (function () {
     if (!last) {
       var startLoad = (ex.type === 'bw' || (ex.type === 'time' && !ex.load)) ? null : (ex.start === undefined ? null : ex.start);
       /* стартова вага — не більша за межу набору й кратна кроку дисків (інакше її не зібрати) */
-      if (startLoad !== null && (ex.type === 'db' || ex.type === 'mach' || ex.type === 'time')) startLoad = Math.max(0, Math.floor(Math.min(startLoad, cap) / STEP + 1e-9) * STEP);
+      if (startLoad !== null && (ex.type === 'db' || ex.type === 'mach' || ex.type === 'time')) startLoad = gFloor(STEP, Math.min(startLoad, cap));
       fill(startLoad, max);
       var aim = ex.type === 'time' ? max + LL(' с', " sec") : max + LL(' повторень', " reps");
       out.note = startLoad === null ? LL('Перший раз: ', "First time: ") + aim + LL(' із запасом 2–3', " with 2–3 in reserve") + (ex.type === 'dbopt' ? LL(', без гантелі', ", no dumbbell") : '') + (ex.variants && ex.variants.length ? LL('; важко — легший варіант.', "; too hard — use an easier variation.") : LL('; важко — менше повторень.', "; too hard — do fewer reps."))
@@ -265,18 +285,42 @@ var ENGINE = (function () {
     if (ex.type === 'time') {
       if (capRef) return atCap(true);
       if (allTop) {
-        if (ex.load && Lmax !== null) { var nl = Math.min(cap, Lmax + STEP); fill(nl, min); out.note = nl > Lmax ? LL('Верхня межа взята: +2,5 кг.', "Top of the range reached: +2.5 kg.") : LL('Вага максимальна: довше або повільніше.', "Max weight: go longer or slower."); }
+        if (ex.load && Lmax !== null) { var nl = gUp(STEP, Lmax, cap); fill(nl, min); out.note = nl > Lmax ? LL('Верхня межа взята: +', 'Top of the range reached: +') + dec(r2(nl - Lmax)) + LL(' кг.', ' kg.') : LL('Вага максимальна: довше або повільніше.', "Max weight: go longer or slower."); }
         else { fill(Lmax, max); out.note = LL('Верхня межа взята: складніший варіант.', "Top of the range reached: harder variation."); }
       } else { for (i = 0; i < nSets; i++) out.sets.push({ load: Lmax, reps: Math.min(max, ((last[i] || last[last.length - 1]).reps || min) + 5) }); out.note = LL('+5 секунд.', "+5 seconds."); }
       return out;
     }
     /* db і dbopt */
     if (ex.type === 'dbopt' && Lmax === null) {
-      if (allTop) { fill(0, min); out.note = LL('Без ваги вже легко: візьміть гриф без дисків в іншу руку.', "Bodyweight is easy now: hold a bare handle (no plates) in your other hand."); }
+      if (allTop && isSet(STEP)) { fill(STEP[0], min); out.note = LL('Без ваги вже легко: візьміть найлегшу гантель (', 'Bodyweight is easy now: hold your lightest dumbbell (') + dec(STEP[0]) + LL(' кг) в іншу руку.', ' kg) in your other hand.'); }
+      else if (allTop) { fill(0, min); out.note = LL('Без ваги вже легко: візьміть гриф без дисків в іншу руку.', "Bodyweight is easy now: hold a bare handle (no plates) in your other hand."); }
       else { for (i = 0; i < nSets; i++) out.sets.push({ load: null, reps: Math.min(max, ((last[i] || last[last.length - 1]).reps || min) + 1) }); out.note = LL('+1 повторення.', "+1 rep."); }
       return out;
     }
     if (capRef) return atCap(false);
+    if (isSet(STEP) && ex.type !== 'mach' && Lmax !== null) {
+      /* ряд ваг (з 3.28.0): наступна вага ряду. ACSM 2009 (Med Sci Sports Exerc 41(3):687–708, с. 690): +2–10 % ваги, коли людина двічі поспіль
+         робить на 1–2 повторення більше за ціль; у ряду регульованих гантелей стрибки бувають 12–40 % — тоді спершу +1 повторення (до верхньої
+         межі + 5, не більше 30 — як на межі ваги з 3.27.27), доки на наступній вазі за формулою Еплі (1ПМ = вага × (1 + повторення / 30)) не вийде
+         нижня межа; дійшли стелі — переходимо однаково. Опора — останнє повне тренування: легкий тиждень, коротка версія й повернення набрані
+         повторення не скидають (як на межі ваги; без цього легкий тиждень щоразу повертав лік до верхньої межі — замір sim 26.11) */
+      var fullR = last; for (var h2 = hist.length - 1; h2 >= 0; h2--) { if (hist[h2].deload || hist[h2].short || hist[h2].back) continue; fullR = hist[h2].sets; break; }
+      var nums = fullR.map(function (x) { return x.load === null || x.load === undefined || x.load === '' ? null : Number(x.load); }), LR = nums.every(function (x) { return x !== null; }) ? Math.max.apply(null, nums) : null;
+      var topR = LR !== null && fullR.length && fullR.every(function (x) { return x.reps >= max && Number(x.load) === LR && (x.type === 'M' || x.rir === undefined || x.rir === null || x.rir >= 1); });
+      if (!topR && allTop) { fullR = last; LR = Lmax; topR = true; }  // останнє (легке чи коротке) — на верхній межі, а повне ще ні: від останнього, як було
+      if (topR) {
+        var nx = gUp(STEP, LR, cap), CE = Math.min(max + 5, 30), rLow = Math.min.apply(null, fullR.map(function (x) { return x.reps || 0; }));
+        if (nx > LR) {
+          var est = epleyReps(LR, rLow, nx), pct = Math.round((nx / LR - 1) * 100);
+          if (LR <= 0 || est >= min - 1e-9 || rLow >= CE) { fill(nx, min); out.note = LL('Верхня межа взята: ', 'Top of the range reached: ') + dec(nx) + LL(' кг на гантель (наступна вага вашого ряду).', ' kg per dumbbell (the next weight in your set).'); return out; }
+          out.max = CE;
+          for (i = 0; i < nSets; i++) out.sets.push({ load: LR, reps: Math.min(CE, ((fullR[i] || fullR[fullR.length - 1]).reps || min) + 1) });
+          out.note = LL('Наступна вага вашого ряду — ', 'The next weight in your set is ') + dec(nx) + LL(' кг (+', ' kg (+') + pct + LL(' %): стрибок великий, тож спершу +1 повторення (до ', '%): a big jump, so first +1 rep (up to ') + CE + LL('), тоді перейдемо.', '), then we move up.');
+          return out;
+        }
+      }
+    }
+    if (allTop && isSet(STEP) && ex.type !== 'mach') { fill(Lmax, max); out.note = LL('Вага максимальна для вашої гантелі: та сама вага; далі — більше повторень, потім підхід.', 'Max weight for your dumbbell: same weight; next come more reps, then a set.'); return out; }  // ряд ваг — у рівний крок не падаємо
     if (allTop) {
       var step = (ex.big && last.every(function (s) { return s.reps >= max + 2; })) ? 2 * STEP : STEP;
       var newL = Math.round(Math.min(cap, Lmax + step) * 100) / 100;  // крок 4,5 чи 6,8 — без хвостів 18,099999
@@ -290,7 +334,7 @@ var ENGINE = (function () {
     var strong = atMax.length - weak;
     var lower = numeric.filter(function (x) { return x < Lmax; });
     if (weak > 0 || lower.length) {
-      var prevL = lower.length ? Math.max.apply(null, lower) : Math.max(0, Math.round((Lmax - STEP) * 100) / 100);
+      var prevL = lower.length ? Math.max.apply(null, lower) : (isSet(STEP) ? (gDown(STEP, Lmax) === null ? Lmax : gDown(STEP, Lmax)) : Math.max(0, Math.round((Lmax - STEP) * 100) / 100));
       var keep = weak > 0 ? Math.max(1, strong) : strong + 1;
       if (keep >= nSets) {
         for (i = 0; i < nSets; i++) out.sets.push({ load: Lmax, reps: min });
@@ -456,10 +500,10 @@ var ENGINE = (function () {
     if ((ex.type !== 'db' && ex.type !== 'mach') || !(ex.main || ex.big) || workLoad === null || workLoad === undefined) return [];
     var w = Number(workLoad), st = ex.type === 'mach' ? (mstep || ex.step || 5) : (step || 2.5), sc = scheme || { pct: [0.5], reps: [12] };
     if (w <= 0) return [];
-    var down = function (x) { return Math.max(0, Math.round(Math.floor(x / st + 1e-9) * st * 100) / 100); };
+    var down = function (x) { if (isSet(st)) { var d = null; st.forEach(function (v) { if (v <= x + 1e-9) d = v; }); return d === null || d >= w ? -1 : d; } return Math.max(0, Math.round(Math.floor(x / st + 1e-9) * st * 100) / 100); };
     var out = [];
     /* 0 на гантелі — сам гриф; на тренажері 0 кг не буває — такої розминки немає (легка вага повернення після перерви) */
-    sc.pct.forEach(function (pc, i) { var L = down(w * pc); if (ex.type === 'mach' && L <= 0) return; if (!out.length || L > out[out.length - 1].load) out.push({ load: L, reps: sc.reps[i] }); });
+    sc.pct.forEach(function (pc, i) { var L = down(w * pc); if (L < 0 || (ex.type === 'mach' && L <= 0)) return; if (!out.length || L > out[out.length - 1].load) out.push({ load: L, reps: sc.reps[i] }); });
     return out;
   }
   /* Харчування: Міффлін — Сан Жеор × 1,45; мета «схуднення» — мінус дефіцит; білок — від вказаної цільової ваги, інакше — від поточної,
@@ -807,6 +851,11 @@ var ENGINE = (function () {
   }
   /* на крок легше / важче: d = −1 | +1; опційна гантель (dbopt): «без гантелі» (null) ↔ «лише гриф» (0) ↔ диски */
   function shiftLoad(ex, L, d, step, cap) {
+    if (isSet(step) && ex.type !== 'mach') {  // ряд ваг (з 3.28.0): сусідня вага ряду; нижче найменшої — та сама (опційна гантель — без неї)
+      if (d < 0) { if (L === null || L === undefined || L === '') return null; var lo = gDown(step, L); return lo !== null ? lo : (ex.type === 'dbopt' ? null : Number(L)); }
+      if (L === null || L === undefined || L === '') return ex.type === 'dbopt' ? step[0] : null;
+      return gUp(step, L, cap);
+    }
     if (d < 0) { if (L === null || L === undefined || L === '') return null; L = Number(L); return L - step >= 0 ? Math.round((L - step) * 100) / 100 : L > 0 ? 0 : (ex.type === 'dbopt' ? null : 0); }
     if (L === null || L === undefined || L === '') return ex.type === 'dbopt' ? 0 : null;
     return Math.min(cap, Math.round((Number(L) + step) * 100) / 100);
@@ -822,7 +871,7 @@ var ENGINE = (function () {
       hist[j].sets.forEach(function (x) { if (variantOf(ex, x) !== u || x.load === null || x.load === undefined || x.load === '') return; has = true; if (L === null || Number(x.load) > L) L = Number(x.load); });
       var harder = me > idx(u), load;
       if (!has) load = null;
-      else if (dbCountOf(ex, u) !== dbCountOf(ex, v)) { var per = totalLoad(ex, L, handle, u) / dbCountOf(ex, v) - (handle || 0); load = Math.max(0, Math.min(cap, Math.floor(per / step + 1e-9) * step)); }
+      else if (dbCountOf(ex, u) !== dbCountOf(ex, v)) { var per = totalLoad(ex, L, handle, u) / dbCountOf(ex, v) - (handle || 0); load = isSet(step) ? gFloor(step, Math.min(cap, per)) : Math.max(0, Math.min(cap, Math.floor(per / step + 1e-9) * step)); }
       else load = harder ? shiftLoad(ex, L, -1, step, cap) : L;
       return { from: u, harder: harder, load: load };
     }
@@ -1143,7 +1192,7 @@ var ENGINE = (function () {
     return db;
   }
 
-  return { capOne: capOne, capLimit: capLimit, capFor: capFor, capTrim: capTrim, walkVO2: walkVO2, walk6Norm: walk6Norm, restWarn: restWarn, homeStraight: homeStraight, plateEx: plateEx, STRAIGHT_CAP: STRAIGHT_CAP, selfLower: selfLower, extraSetOk: extraSetOk, stepOrder: stepOrder, restAfter: restAfter, estimateMins: estimateMins, readyAction: readyAction, alternatives: alternatives, nutrition: nutrition, weightTrend: weightTrend, bodyMonth: bodyMonth, painRun: painRun, milestones: milestones, seedWeight: seedWeight, measureDue: measureDue, foodAdvice: foodAdvice, isWork: isWork, INV: INV, stepFor: stepFor, capOf: capOf, dbCountOf: dbCountOf, setVolume: setVolume, sessionVolume: sessionVolume, plates: plates, warmups: warmups, records: records, prTypes: prTypes, muscleSets: muscleSets, streakWeeks: streakWeeks, streakInfo: streakInfo, missedDays: missedDays, recovery: recovery, REST_H: REST_H, monthChallenge: monthChallenge, weekSummary: weekSummary, yearSummary: yearSummary, shortPick: shortPick, shortSets: shortSets, SHORT_GROUPS: SHORT_GROUPS, SHORT_MIN: SHORT_MIN, freshStart: freshStart, monthReport: monthReport, orderItems: orderItems, migrate: migrate,
+  return { isSet: isSet, gFloor: gFloor, gUp: gUp, gDown: gDown, epleyReps: epleyReps, capOne: capOne, capLimit: capLimit, capFor: capFor, capTrim: capTrim, walkVO2: walkVO2, walk6Norm: walk6Norm, restWarn: restWarn, homeStraight: homeStraight, plateEx: plateEx, STRAIGHT_CAP: STRAIGHT_CAP, selfLower: selfLower, extraSetOk: extraSetOk, stepOrder: stepOrder, restAfter: restAfter, estimateMins: estimateMins, readyAction: readyAction, alternatives: alternatives, nutrition: nutrition, weightTrend: weightTrend, bodyMonth: bodyMonth, painRun: painRun, milestones: milestones, seedWeight: seedWeight, measureDue: measureDue, foodAdvice: foodAdvice, isWork: isWork, INV: INV, stepFor: stepFor, capOf: capOf, dbCountOf: dbCountOf, setVolume: setVolume, sessionVolume: sessionVolume, plates: plates, warmups: warmups, records: records, prTypes: prTypes, muscleSets: muscleSets, streakWeeks: streakWeeks, streakInfo: streakInfo, missedDays: missedDays, recovery: recovery, REST_H: REST_H, monthChallenge: monthChallenge, weekSummary: weekSummary, yearSummary: yearSummary, shortPick: shortPick, shortSets: shortSets, SHORT_GROUPS: SHORT_GROUPS, SHORT_MIN: SHORT_MIN, freshStart: freshStart, monthReport: monthReport, orderItems: orderItems, migrate: migrate,
            planFor: planFor, totalLoad: totalLoad, metric: metric, metricLabel: metricLabel, history: history, bestOf: bestOf,
            suggest: suggest, comeback: comeback, machStep: machStep, INV_LB: INV_LB, LB: LB, sizesOf: sizesOf, unitize: unitize, lbNum: lbNum, lbText: lbText, isPR: isPR, plateau: plateau, fatigue: fatigue, weekKey: weekKey, greeting: greeting, weeklySets: weeklySets, rolling7: rolling7, STEP: STEP,
            KCAL_MET: KCAL_MET, weightAt: weightAt, sessionKcal: sessionKcal, kcalSum: kcalSum, variantOf: variantOf, histVariant: histVariant, shiftLoad: shiftLoad, variantStart: variantStart, calibrate: calibrate };
