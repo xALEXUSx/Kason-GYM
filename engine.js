@@ -194,6 +194,12 @@ var ENGINE = (function () {
   function unitize(units, t) { return units === 'lb' && typeof t === 'string' ? t.replace(/кг/g, 'lb').replace(/\bkg\b/g, 'lb') : t; }
   function suggest(prog, exId, item, nSets, hist, handle, deload, stepIn, back) {
     var r = suggest0(prog, exId, item, nSets, hist, handle, deload, stepIn, back);
+    /* ряд ваг (з 3.28.1): минулого разу — вага, якої в ряду немає (після переходу з дисків), — сказати, яку беремо */
+    var exS = prog && prog.ex && prog.ex[exId];
+    if (r && isSet(stepIn) && exS && exS.type !== 'mach' && hist && hist.length) {
+      var offL = null; (hist[hist.length - 1].sets || []).forEach(function (x) { var v = x.load; if (v !== null && v !== undefined && v !== '' && Number(v) > 0 && stepIn.indexOf(Number(v)) < 0 && (offL === null || Number(v) > offL)) offL = Number(v); });
+      if (offL !== null) r.note = LL('У вашому ряду немає ', 'Your set doesn’t have ') + dec(offL) + LL(' кг — беремо ', ' kg — using ') + dec(gFloor(stepIn, offL)) + LL(' кг. ', ' kg. ') + (r.note || '');
+    }
     if (prog && prog.units === 'lb' && r && r.note) r.note = unitize('lb', r.note);
     return r;
   }
@@ -204,6 +210,9 @@ var ENGINE = (function () {
     var STEP = ex.type === 'mach' ? machStep(ex, hist) : (stepIn || 2.5), cap = capFor(prog, ex, item.variant);  // з 3.27.27 — межа за кількістю гантелей у вправі
     var min = item.min, max = item.max;
     var out = { sets: [], note: '' };
+    /* ряд ваг (з 3.28.1): вага з журналу, якої в ряду немає (після переходу з дисків — диски + гриф, напр. 10 + 1 = 11), — до найближчої легшої ваги ряду;
+       інакше підказка радила її, доки не настане перехід (знайдено перевіркою наживо 26.11) */
+    if (isSet(STEP) && ex.type !== 'mach' && hist.length) hist = hist.map(function (h) { return Object.assign({}, h, { sets: (h.sets || []).map(function (x) { var v = x.load; return v === null || v === undefined || v === '' || !(Number(v) > 0) || STEP.indexOf(Number(v)) >= 0 ? x : Object.assign({}, x, { load: gFloor(STEP, Number(v)) }); }) }); });
     if (back && back.f) { var bs = backSuggest(ex, item, nSets, hist, handle, STEP, cap, back); if (bs) return bs; }
     var base = baseOf(ex, hist, handle), last = base.sets;
     var i;
