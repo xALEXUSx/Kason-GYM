@@ -5,7 +5,7 @@ window.APP_START = () => {
   'use strict';
   window.APP_STARTED = true;
   document.body.classList.add('started');
-  const VERSION = '3.28.2';
+  const VERSION = '3.28.3';
   /* знак застосунку: штанга на плашці бренду (замість K), середина грифа — охра */
   const MARK = window.MARK_SVG, WORD = window.WORD_SVG;  // знак і назва FORTES (з 3.27.2 — криві шрифту бренду; tools/logo/build.mjs)
   const app = document.getElementById('app');
@@ -388,6 +388,8 @@ window.APP_START = () => {
   });
   let elapsedT = null;
   function render() {
+    if (view !== 'more' && moreEdits.size) moreSave(true);  // з 3.28.3 — пішли з «Більше» з невписаним: зберегти
+    moreBar();
     closeSheet();
     { const ov = document.getElementById('tour'); if (ov && ov.dataset.view !== view) ov.remove(); }  // навчання іншого екрана — геть (не позначаємо «показано»: покажеться, коли людина повернеться)
     const nav = document.getElementById('tabs');
@@ -4119,6 +4121,42 @@ window.APP_START = () => {
       <div class="row" style="margin-top:8px">`, `Everything the gym has</button>
       <div class="row" style="margin-top:8px">`)}${mk.map((k) => btn(k, TR(GEN.MACH[k][0]))).join('')}</div>${p.draft ? LL('<p class="tiny muted">Обладнання — після завершення тренування.</p>', "<p class=\"tiny muted\">Equipment can be changed after you finish the workout.</p>") : ''}</div>`;
   }
+  /* «Зберегти» / «Відмінити» внизу «Більше» (з 3.28.3; слова Alexа 26.11: «не зберігається крок по гантелям що я прописав в налаштуваннях …
+     чому немає кнопки "зберегти"», «Одна кнопка внизу … + червона кнопка відмінити яка відкочує зміни», швидкий варіант — «Так, роби»):
+     вписане в поля (ряд ваг, гриф, найбільша вага, диски) не застосовується саме, а чекає «Зберегти»; «Відмінити» повертає збережене.
+     Страховка — вписане зберігається й тоді, коли застосунок згортають чи йдуть з «Більше» (раніше саме так губився ряд: поле зберігалось,
+     лише коли втрачало фокус). Перемикачі й кнопки — як і раніше, одразу. */
+  const moreEdits = new Map(); let moreErr = false, moreApplying = false;
+  const moreKeys = () => [['setIn', '#setIn'], ['handleIn', '#handleIn'], ['max2In', '#max2In'], ['max1In', '#max1In']].concat([...app.querySelectorAll('[data-inv]')].map((el) => ['inv:' + el.dataset.inv, '[data-inv="' + el.dataset.inv + '"]']));
+  const moreField = (k) => { const f = moreKeys().find((x) => x[0] === k); return f ? app.querySelector(f[1]) : null; };
+  function moreWrap() {
+    moreKeys().forEach(([k, sel]) => { const el = app.querySelector(sel); if (!el) return;
+      if (!el._apply) { el._apply = el.onchange; el.onchange = null; }
+      el.addEventListener('input', () => { moreEdits.set(k, el.value); moreBar(); });
+      if (!moreApplying && moreEdits.has(k)) { el.value = moreEdits.get(k); if (el.oninput) el.oninput(); } });
+    moreBar();
+  }
+  function moreBar() {
+    const b = document.getElementById('mbar'); if (!b) return;
+    const on = view === 'more' && moreEdits.size > 0, rb = document.getElementById('rbar');
+    if (on) b.innerHTML = `<button type="button" class="danger" data-mb="cancel" data-tip="${esc(LL('Повернути вписане до збереженого.', 'Put the fields back the way they were saved.'))}">${LL('Відмінити', 'Cancel')}</button><button type="button" class="pri" data-mb="save" data-tip="${esc(LL('Зберегти все, що вписали в поля налаштувань.', 'Save everything you typed into the settings fields.'))}">${LL('Зберегти', 'Save')}</button>`;
+    b.classList.toggle('on', on); b.classList.toggle('up', on && !!rb && rb.classList.contains('on')); document.body.classList.toggle('mb', on);
+  }
+  /* auto — збереження без натискання (згорнули застосунок, пішли з «Більше»): не вийшло — вписане чекає повернення */
+  function moreSave(auto) {
+    if (!moreEdits.size) return true;
+    const fail = new Map(); moreApplying = true;
+    try { [...moreEdits].forEach(([k, v]) => { const el = moreField(k); if (!el || !el._apply || el.disabled) return;
+      el.value = v; moreErr = false; el._apply.call(el, { target: el }); if (moreErr) fail.set(k, v); }); } finally { moreApplying = false; }
+    moreEdits.clear(); fail.forEach((v, k) => moreEdits.set(k, v));
+    if (view === 'more') rMore(); else moreBar();
+    if (!fail.size && !auto) toast(LL('✓ Збережено', '✓ Saved'));
+    return !fail.size;
+  }
+  function moreCancel() { moreEdits.clear(); ui.dbKindTo = null; rMore(); toast(LL('Зміни відмінено', 'Changes discarded')); }
+  document.getElementById('mbar').addEventListener('click', (e) => { const b = e.target.closest('[data-mb]'); if (!b) return; if (b.dataset.mb === 'save') moreSave(); else moreCancel(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && moreEdits.size) moreSave(true); });
+  window.addEventListener('pagehide', () => { if (moreEdits.size) moreSave(true); });
   function rMore() {
     const p = P(), prog = G(), V = S().voice, hasDb = Object.values(prog.ex).some((ex) => !ex.retired && GEN.needs(ex) === 'db');  // вибулі (з історії) — не рахуються
     const standalone = window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
@@ -4192,24 +4230,25 @@ window.APP_START = () => {
     const si = document.getElementById('setIn');  // ряд ваг (з 3.28.0): новий ряд; перехід з дисків — журнал перераховано (вага в руках та сама)
     if (si) { si.oninput = () => { const pv = document.getElementById('setPrev'); if (pv) pv.textContent = setPrev(parseSet(si.value).set, isLb()); };
       si.onchange = () => {
-        if (p.draft) { toast(LL('Спершу завершіть тренування', 'Finish your workout first')); si.value = setTxt(isSetKind(p) ? p.dbSet : []); return; }
-        const r = parseSet(si.value), e = setErr(r, isLb()); if (e) { toast(e, false, 6000); return; }
+        if (p.draft) { moreErr = true; toast(LL('Спершу завершіть тренування', 'Finish your workout first')); si.value = setTxt(isSetKind(p) ? p.dbSet : []); return; }
+        const r = parseSet(si.value), e = setErr(r, isLb()); if (e) { moreErr = true; toast(e, false, 6000); return; }
         if (!isSetKind(p)) { const h0 = Number(p.handle) || 0; p.handlePlates = h0; logToKind(p, G(), h0, 0); p.handle = 0; }
         p.dbKind = 'set'; p.dbSet = r.set; ui.dbKindTo = null; syncAnswers({ dbKind: 'set', dbSet: r.set.slice() }); save(); toast(LL('Збережено', 'Saved')); rMore();
       }; }
     if (hasDb && document.getElementById('handleIn')) document.getElementById('handleIn').onchange = (e) => {  // кг-профіль — грами (з 3.19.1)
       const x = num(e.target.value), lb = isLb();
-      if (lb ? (x === null || x < 0 || x > 25) : !gripOk(x)) { toast(lb ? LL('Вага грифа — від 0 до 25 lb', 'Handle weight — 0 to 25 lb') : GRIP_ERR()); e.target.value = fmt(lb ? p.handle : p.handle * 1000); return; }
+      if (lb ? (x === null || x < 0 || x > 25) : !gripOk(x)) { moreErr = true; toast(lb ? LL('Вага грифа — від 0 до 25 lb', 'Handle weight — 0 to 25 lb') : GRIP_ERR()); e.target.value = fmt(lb ? p.handle : p.handle * 1000); return; }
       const v = lb ? x : x / 1000; p.handle = v; syncAnswers({ handle: v }); save(); toast(LL('Збережено', "Saved"));
     };
     if (hasDb && !isSetKind(p)) [['max2In', 'two', 2], ['max1In', 'one', 1]].forEach(([id, k, n]) => { const el = document.getElementById(id); if (!el) return; el.onchange = () => {  // з 3.27.27
       const y = num(el.value), o = { inv: p.inv, handle: p.handle, units: isLb() ? 'lb' : 'kg', dbMax: Object.assign({ two: null, one: null }, p.dbMax || {}) };
       o.dbMax[k] = y === null || Math.abs(y - dbMaxAuto(p.inv, p.handle, n)) < 0.005 ? null : y;
-      const e = dbMaxErr(o); if (e) { toast(e, false, 6000); el.value = fmt(dbMaxVal({ inv: p.inv, handle: p.handle, dbMax: p.dbMax }, n)); return; }
+      const e = dbMaxErr(o); if (e) { moreErr = true; toast(e, false, 6000); el.value = fmt(dbMaxVal({ inv: p.inv, handle: p.handle, dbMax: p.dbMax }, n)); return; }
       p.dbMax = o.dbMax; syncAnswers({ dbMax: Object.assign({}, o.dbMax) }); save(); toast(LL('Збережено', 'Saved')); rMore();
     }; });
-    app.querySelectorAll('[data-inv]').forEach((el) => { el.onchange = () => { const v = num(el.value); if (v === null || v < 0 || v > 40) { el.value = p.inv[el.dataset.inv]; return; } p.inv[el.dataset.inv] = Math.round(v); syncAnswers({ inv: Object.assign({}, p.inv) }); save(); rMore(); }; });
+    app.querySelectorAll('[data-inv]').forEach((el) => { el.onchange = () => { const v = num(el.value); if (v === null || v < 0 || v > 40) { moreErr = true; toast(LL('Кількість дисків — від 0 до 40', 'Number of plates — 0 to 40')); el.value = p.inv[el.dataset.inv]; return; } p.inv[el.dataset.inv] = Math.round(v); syncAnswers({ inv: Object.assign({}, p.inv) }); save(); rMore(); }; });
     app.querySelectorAll('[data-set]').forEach((el) => { el.onchange = () => { S()[el.dataset.set] = el.checked; if (el.dataset.set === 'guide' && el.checked) S().guideFrom = P() ? P().sessions.length : 0; save(); if (el.dataset.set === 'haptics' && el.checked) haptic(); }; });
+    moreWrap();  // з 3.28.3 — вписане в поля чекає кнопки «Зберегти» внизу
     tourMaybe('more');
     document.getElementById('restoreIn').onchange = (e) => { if (e.target.files && e.target.files[0]) restore(e.target.files[0]); };
     if (navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then((v) => { const el = document.getElementById('persist'); if (el) el.textContent = v ? LL('сховище захищене від автоочищення', "storage protected from auto-clearing") : LL('робіть резервні копії', "make backups"); }).catch(() => {});

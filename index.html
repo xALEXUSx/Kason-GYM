@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-title" content="FORTES">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="format-detection" content="telephone=no">
-<meta name="app-version" content="3.28.2">
+<meta name="app-version" content="3.28.3">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" href="fonts/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -225,7 +225,7 @@ body.wkv #timer{bottom:calc(14px + env(safe-area-inset-bottom))}
 #toast{position:fixed;left:max(16px,env(safe-area-inset-left));right:max(16px,env(safe-area-inset-right));top:calc(10px + env(safe-area-inset-top));z-index:50;background:var(--card);color:var(--ink);padding:12px 16px;border:1px solid var(--card-line);border-radius:var(--r-md);box-shadow:var(--e2);display:none;max-width:608px;margin:0 auto;font-size:.92rem;touch-action:none;cursor:pointer}
 /* підказка-хмарка при затисканні */
 /* без виділення й меню iOS — лише кнопки, позначки й інше з підказкою; звичайний текст можна виділити й скопіювати */
-nav#tabs,#rbar,#tour,#timer,#app :is(button,.btn,label,summary,select,[data-act],.chip,.st,.ssb,.tr,.plt,.prb,.prog,.hint,.cring,.cnext,.cmus,.mus,.wl,.wbar,.rbt,.cbox,.cchips,.qopt,.disc,.acct),#sheet :is(button,.btn,label,summary,select,[data-act],.chip,.st,.ssb,.tr,.plt,.prb,.prog,.hint,.cring,.cnext,.cmus,.mus,.wl,.wbar,.rbt,.cbox,.cchips,.qopt,.disc,.acct){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+nav#tabs,#rbar,#mbar,#tour,#timer,#app :is(button,.btn,label,summary,select,[data-act],.chip,.st,.ssb,.tr,.plt,.prb,.prog,.hint,.cring,.cnext,.cmus,.mus,.wl,.wbar,.rbt,.cbox,.cchips,.qopt,.disc,.acct),#sheet :is(button,.btn,label,summary,select,[data-act],.chip,.st,.ssb,.tr,.plt,.prb,.prog,.hint,.cring,.cnext,.cmus,.mus,.wl,.wbar,.rbt,.cbox,.cchips,.qopt,.disc,.acct){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 #app input,#app textarea,#sheet input,#sheet textarea{-webkit-user-select:text!important;user-select:text!important}
 #tipb{position:fixed;z-index:70;max-width:min(300px,calc(100vw - 20px));background:var(--inv);color:var(--inv-ink);border-radius:var(--r-sm);box-shadow:var(--e2);padding:11px 13px;font-size:.92rem;line-height:1.4;pointer-events:none;opacity:0;transform:translateY(2px);transition:opacity .12s,transform .12s;visibility:hidden}
 #tipb.on{opacity:1;transform:none;visibility:visible}
@@ -351,6 +351,10 @@ details.tech p{margin:8px 0;font-size:.9rem} details.tech ul{margin:4px 0 6px;pa
 button.ic.rad{background:var(--accent-soft);color:var(--accent-text);box-shadow:inset 0 0 0 1.5px var(--ochre)}
 #rbar{position:fixed;left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));bottom:calc(84px + env(safe-area-inset-bottom));z-index:25;max-width:616px;margin:0 auto;background:var(--card);background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);border:1px solid var(--card-line);border-radius:20px;box-shadow:var(--e2);padding:6px 8px;display:none;align-items:center;gap:6px}
 #rbar.on{display:flex}
+#mbar{position:fixed;left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));bottom:calc(84px + env(safe-area-inset-bottom));z-index:26;max-width:616px;margin:0 auto;background:var(--card);background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);border:1px solid var(--card-line);border-radius:20px;box-shadow:var(--e2);padding:8px;display:none;gap:8px}
+#mbar.on{display:flex} #mbar.up{bottom:calc(148px + env(safe-area-inset-bottom))} #mbar button{flex:1;min-height:44px;margin:0}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){#mbar{background:var(--card)}}
+body.mb #app{padding-bottom:calc(240px + env(safe-area-inset-bottom))}
 #rbar .rbt{flex:1;min-width:0;border:0;background:transparent;display:flex;align-items:center;gap:8px;text-align:left;padding:4px 6px;box-shadow:none;border-radius:14px}
 #rbar .rbt b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.9rem} #rbar .rbt span.small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rdot2{flex:0 0 auto;width:10px;height:10px;border-radius:50%;background:var(--muted)} .rdot2.p{background:var(--ochre);box-shadow:0 0 8px rgba(200,169,106,.7);animation:rp 1.4s ease-in-out infinite}
@@ -439,6 +443,7 @@ button.mic.busy{opacity:.55}
 <div id="sheetBg"></div><div id="sheet"></div>
 <div id="timer"></div>
 <div id="rbar"></div>
+<div id="mbar"></div>
 <div id="toast"></div>
 <nav id="tabs">
   <button type="button" data-tab="home"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Головна</button>
@@ -462,24 +467,24 @@ button.mic.busy{opacity:.55}
   });
 })();
 </script>
-<script src="i18n.js?v=3.28.2"></script>
-<script src="i18n_en.js?v=3.28.2"></script>
-<script src="program.js?v=3.28.2"></script>
-<script src="engine.js?v=3.28.2"></script>
-<script src="voice.js?v=3.28.2"></script>
-<script src="coach.js?v=3.28.2"></script>
-<script src="radio.js?v=3.28.2"></script>
-<script src="voicepack.js?v=3.28.2"></script>
-<script src="tips.js?v=3.28.2"></script>
-<script src="charts.js?v=3.28.2"></script>
-<script src="store.js?v=3.28.2"></script>
-<script src="generator.js?v=3.28.2"></script>
-<script src="food_db.js?v=3.28.2"></script>
-<script src="kitchen.js?v=3.28.2"></script>
-<script src="coachctx.js?v=3.28.2"></script>
-<script src="viz.js?v=3.28.2"></script>
-<script src="stretch.js?v=3.28.2"></script>
-<script src="app.js?v=3.28.2"></script>
-<script src="accounts.js?v=3.28.2"></script>
+<script src="i18n.js?v=3.28.3"></script>
+<script src="i18n_en.js?v=3.28.3"></script>
+<script src="program.js?v=3.28.3"></script>
+<script src="engine.js?v=3.28.3"></script>
+<script src="voice.js?v=3.28.3"></script>
+<script src="coach.js?v=3.28.3"></script>
+<script src="radio.js?v=3.28.3"></script>
+<script src="voicepack.js?v=3.28.3"></script>
+<script src="tips.js?v=3.28.3"></script>
+<script src="charts.js?v=3.28.3"></script>
+<script src="store.js?v=3.28.3"></script>
+<script src="generator.js?v=3.28.3"></script>
+<script src="food_db.js?v=3.28.3"></script>
+<script src="kitchen.js?v=3.28.3"></script>
+<script src="coachctx.js?v=3.28.3"></script>
+<script src="viz.js?v=3.28.3"></script>
+<script src="stretch.js?v=3.28.3"></script>
+<script src="app.js?v=3.28.3"></script>
+<script src="accounts.js?v=3.28.3"></script>
 </body>
 </html>
